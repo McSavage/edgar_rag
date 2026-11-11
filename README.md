@@ -33,7 +33,7 @@ This system provides a natural language interface to analyze SEC filings (10-K a
 
 ### 2. **Narrative Content Vector Search**
 
-- 45,026 text chunks from risk factors, MD&A sections, and business descriptions
+- 45,445 text chunks from risk factors, MD&A sections, and business descriptions
 - Vector embeddings via Voyage AI for semantic similarity search
 - PostgreSQL with pgvector (HNSW index with filtered iterative scans) for efficient retrieval
 - Best for: Risks, strategies, qualitative discussions, and business context

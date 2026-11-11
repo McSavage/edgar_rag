@@ -128,6 +128,11 @@ def split_into_sections(markdown_text):
             return True
         if sum(ch.isalpha() for ch in candidate) < 3:
             return True
+        # Some filings repeat a "Table of Contents" link as a heading on every page. Treated as
+        # a section break it cut the body into page-sized "Table of Contents" sections, which
+        # are then discarded as non-narrative (CoreWeave's 10-Q filed 2025-08-13 lost 3/4 of its text).
+        if candidate.strip('# *_').lower() == 'table of contents':
+            return True
         return False
 
     for line in markdown_text.split('\n'):

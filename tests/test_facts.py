@@ -6,7 +6,7 @@ import pandas as pd
 
 from edgar_rag.facts import (build_series, classify_period, derive_quarters, fiscal_labels, leases_not_commenced,
                              norm_label, normalize_unit, segment_name)
-from edgar_rag.narrative import split_long_paragraphs, toc_sections
+from edgar_rag.narrative import split_into_sections, split_long_paragraphs, toc_sections
 
 
 def test_classify_period_calendar_year():
@@ -248,3 +248,10 @@ def test_collapse_repeats_keeps_one_row_per_passage():
     assert latest.loc[date(2026, 7, 29), "repeats"] == 1 and latest.loc[date(2026, 7, 29), "similarity"] == 0.58
     assert latest.loc[date(2026, 7, 29), "first_filed"] == date(2025, 7, 30)
     assert date(2025, 7, 30) in set(collapse_repeats(df, keep="earliest")["filing_date"])
+
+
+def test_repeated_table_of_contents_heading_does_not_split_sections():
+    md = "## Risk Factors\nFirst page of risks.\n## Table of Contents\nSecond page of risks.\n## Legal Proceedings\nNone."
+    sections = split_into_sections(md)
+    assert [s["name"] for s in sections] == ["Risk Factors", "Legal Proceedings"]
+    assert "Second page of risks." in sections[0]["content"]
