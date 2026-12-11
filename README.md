@@ -6,20 +6,20 @@ A hybrid Retrieval-Augmented Generation (RAG) system for analyzing SEC filings u
 
 This is a work in progress. The original intent of this project was to support my interest in calculating LCOC - Levelised Cost Of Compute - $/PFLOP-hours for a datacenter. I wasn't optimistic that SEC filings would provide a lot of useful information for that. RAG usefulness is improving. You can see the quality of the results in the `edgar_rag_use_cases` notebook. I expect to iterate on this a few more times. I thought the exercise of building the data pipeline and infrastructure would be useful in itself.
 
-This system provides a natural language interface to analyze SEC filings (10-K and 10-Q reports) for major tech companies, a regulated utility, an AI cloud provider, and a launch/satellite company. It intelligently routes queries to either structured financial databases or vector-based semantic search depending on the question type, then synthesizes coherent answers using Claude.
+This system provides a natural language interface to analyze SEC filings (10-K and 10-Q reports) for the hyperscalers, an AI cloud provider, an AI lab, the leading AI chip supplier, a launch/satellite company, independent power producers and regulated utilities. It intelligently routes queries to either structured financial databases or vector-based semantic search depending on the question type, then synthesizes coherent answers using Claude.
 
 **Current Data Coverage:**
 
-- **Companies:** Amazon (AMZN), Alphabet (GOOGL), Meta (META), Microsoft (MSFT), Oracle (ORCL), Dominion Energy (D), CoreWeave (CRWV), SpaceX (SPCX)
-- **Time Period:** January 2020 - Present (CRWV from its March 2025 IPO, SPCX from its June 2026 IPO)
-- **Filings:** 176 filings (10-K annual reports, 10-Q quarterly reports, and SpaceX's 424B4 IPO prospectus) through October 2026
+- **Companies:** Amazon (AMZN), Alphabet (GOOGL), Meta (META), Microsoft (MSFT), Oracle (ORCL), CoreWeave (CRWV), Anthropic (ANT), NVIDIA (NVDA), SpaceX (SPCX); power producers Constellation Energy (CEG), Vistra (VST), Talen Energy (TLN); regulated utilities Dominion Energy (D), American Electric Power (AEP), Exelon (EXC)
+- **Time Period:** January 2020 - Present (CEG from its February 2022 spin-off from Exelon, TLN from its 2024 relisting, CRWV from its March 2025 IPO, SPCX from its June 2026 IPO, ANT from its November 2026 IPO)
+- **Filings:** 319 filings (10-K annual reports, 10-Q quarterly reports, and the 424B4 IPO prospectuses of SpaceX and Anthropic) through December 2026. Anthropic has no periodic report yet, so it has narrative but no XBRL facts
 
 ## ✨ Key Features
 
 ### 1. **Structured Financial Data (XBRL)**
 
-- 47,083 reported financial facts (plus 4,753 derived quarterly values) from balance sheets, income statements, cash flow statements, segment disclosures and lease, backlog, property and commitment notes
-- Every value carries its exact XBRL period (start and end date), classified as a fiscal quarter, fiscal year, year-to-date or balance-sheet date, with fiscal-year/quarter labels that respect non-calendar fiscal years (MSFT: June, ORCL: May)
+- 93,891 reported financial facts (plus 9,971 derived quarterly values) from balance sheets, income statements, cash flow statements, segment disclosures and lease, backlog, property and commitment notes
+- Every value carries its exact XBRL period (start and end date), classified as a fiscal quarter, fiscal year, year-to-date or balance-sheet date, with fiscal-year/quarter labels that respect non-calendar fiscal years (MSFT: June, ORCL: May, NVDA: late January on a 52/53-week calendar)
 - Quarters a filing doesn't report on its own (Q4, and cash-flow quarters, since 10-Qs only report cash flows year-to-date) are derived from year-to-date differences and flagged `is_derived`
 - One series per line item even where a company changed the XBRL tag between filings (Meta's `fb_` → `meta_`, Dominion's capex tag), and distinct items that share a label are told apart ("Services (expense)" vs "Services (sales revenue net)", "(basic)" vs "(diluted)")
 - **Business segments:** revenue, operating income, capex, D&A and assets per segment, e.g. AWS capex by quarter, or capex for Dominion Energy Virginia (the Data Center Alley utility)
@@ -33,7 +33,7 @@ This system provides a natural language interface to analyze SEC filings (10-K a
 
 ### 2. **Narrative Content Vector Search**
 
-- 45,445 text chunks from risk factors, MD&A sections, and business descriptions
+- 101,494 text chunks from risk factors, MD&A sections, and business descriptions
 - Vector embeddings via Voyage AI for semantic similarity search
 - PostgreSQL with pgvector (HNSW index with filtered iterative scans) for efficient retrieval
 - Best for: Risks, strategies, qualitative discussions, and business context
@@ -260,7 +260,7 @@ CompanySpec("SPCX", 1181412, "SpaceX", "Space launch and satellite connectivity"
             ("Space Exploration Technologies", "Starlink"), extra_forms=("424B4",)),
 ```
 
-Companies are looked up by CIK, not ticker. Tickers get reused: `Company("SPCX")` in edgartools resolves to an unrelated ETF trust. Then run `python -m edgar_rag update`.
+Companies are looked up by CIK, not ticker. Tickers get reused: `Company("SPCX")` in edgartools resolves to an unrelated ETF trust, and a new listing may not be in its ticker map at all (ANT). EDGAR's company search gives the CIK. Then run `python -m edgar_rag update`.
 
 ## 📊 Database Schema
 
@@ -326,7 +326,10 @@ Reference table for company information (CIK, sector, fiscal year end), populate
 - Voyage AI has batch size limit of 128 texts per API call
 - The system automatically routes queries based on intent classification
 - Financial facts keep the company's own line-item labels; the same concept can be labelled differently across companies (e.g. capex is "Purchases of property and equipment" at Amazon, "Plant construction and other property additions" at Dominion)
-- Segment capex exists only where a company tags it: Amazon (quarterly) and Dominion (annual). Microsoft, Alphabet, Meta, Oracle and SpaceX report segment revenue and operating income only; CoreWeave reports a single segment
+- Segment capex exists only where a company tags it: Amazon, Alphabet, Dominion, SpaceX, AEP (its four segments, from 2023), Exelon (each utility) and Talen (PJM / other). Microsoft, Meta, Oracle, NVIDIA, Constellation and Vistra report other segment figures only; CoreWeave reports a single segment
+- Revenue by product or market (e.g. NVIDIA's Data Center platform, split into Hyperscale and AI Clouds) is not extracted; NVIDIA's segments are Compute & Networking and Graphics
+- Anthropic has only its IPO prospectus so far: narrative, no XBRL facts. Prospectus tables (e.g. contractual obligations) are dropped like all tables, and the financial statements section is skipped
+- AEP's first two 2020 filings convert without headings: the Q1 2020 10-Q has no narrative, the 2020 10-K only Business and Risk Factors
 - "Leases not yet commenced" is every company's own tagging, found by a fixed precedence of rules in `facts.py` (dedicated concepts, then lease-labelled purchase obligations). Values are total undiscounted payments over terms of up to 20 years, not annual spending, and some arrangements are conditional. Google's 10-Qs before 2025 and some Oracle 10-Qs don't tag the figure
 
 ## 🤝 Contributing

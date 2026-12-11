@@ -191,23 +191,37 @@ def chunk_text(text, chunk_size=1000, overlap=100):
 # Prospectuses (424B4) are often PDF-style HTML with absolutely positioned text, which
 # converts to markdown with no headings and page-sized paragraphs. Their table of
 # contents survives as rows like "| RISK FACTORS........ | 27 |", and each section in the
-# body starts with "<page> <TITLE>", so sections are recovered from the TOC.
+# body starts with "<page> <TITLE>" (or "<page> <Title>"), so sections are recovered from the TOC.
+# Some TOCs have no dot leaders ("| RISK FACTORS | 30 |", Anthropic's 424B4). Rows like that
+# also occur in ordinary tables, so they are only taken from the first block of consecutive rows.
 
 TOC_ROW = re.compile(r'^\|\s*(?P<title>[^|]*?)\s*\.{3,}[\s…]*\|\s*(?P<page>[ivxlcdm]+|\d{1,3}|F-\d+)\s*\|\s*$')
+TOC_ROW_PLAIN = re.compile(r'^\|\s*(?P<title>[^|]*?)\s*\|\s*(?P<page>[ivxlcdm]+|\d{1,3}|F-\d+)\s*\|\s*$')
 TOC_MAX_CHUNKS_PER_SECTION = 1000  # sections here are real document sections, not parse noise
 
 
-def toc_sections(markdown_text):
+def _toc_entries(markdown_text, row, first_block_only):
     entries, toc_end, pos = [], 0, 0
     for line in markdown_text.split('\n'):
-        m = TOC_ROW.match(line.strip())
-        if m:
-            title = m['title'].strip()
-            if title.upper() == title and sum(c.isalpha() for c in title) >= 3 \
-                    and title not in {t for t, _ in entries}:
+        stripped = line.strip()
+        m = row.match(stripped)
+        title = m['title'].strip() if m else ''
+        if m and title.upper() == title and sum(c.isalpha() for c in title) >= 3:
+            if title not in {t for t, _ in entries}:
                 entries.append((title, m['page']))
                 toc_end = pos + len(line)
+        elif first_block_only and stripped and not stripped.startswith('|'):  # text, not a table row
+            if len(entries) >= 3:
+                break
+            entries = []  # a stray row or two before the TOC: start over
         pos += len(line) + 1
+    return entries, toc_end
+
+
+def toc_sections(markdown_text):
+    entries, toc_end = _toc_entries(markdown_text, TOC_ROW, first_block_only=False)
+    if len(entries) < 3:
+        entries, toc_end = _toc_entries(markdown_text, TOC_ROW_PLAIN, first_block_only=True)
     if len(entries) < 3:
         return []
 
@@ -215,17 +229,39 @@ def toc_sections(markdown_text):
     for title, page in entries:
         # The TOC sometimes drops spaces ("RESULTSOF"), so match title characters with optional whitespace.
         title_re = r'\s*'.join(re.escape(c) for c in title if not c.isspace())
-        m = (re.compile(rf'(?<![\w.]){re.escape(page)}\s+{title_re}').search(markdown_text, cursor)
-             or re.compile(rf'(?<!\w){title_re}(?!\w)').search(markdown_text, cursor))
+        m = (re.compile(rf'(?<![\w.]){re.escape(page)}\s+{title_re}', re.IGNORECASE).search(markdown_text, cursor)
+             or _near_page_match(markdown_text, cursor, page, title_re)
+             or re.compile(rf'(?<!\w){title_re}(?!\w)').search(markdown_text, cursor)
+             or _title_case_match(markdown_text, cursor, title_re))
         if m:
             # Name from the body text (properly spaced), without the leading page number.
-            heading = re.sub(rf'^{re.escape(page)}\s+', '', m.group()) if m.group().startswith(page) else m.group()
+            heading = re.sub(r'^(\d{1,3}|[ivxlcdm]+|F-\d+)\s+', '', m.group(), flags=re.IGNORECASE)
             starts.append((m.start(), m.end(), _heading_case(heading)))
             cursor = m.end()
     return [
         {'name': title, 'content': markdown_text[body_start:(starts[i + 1][0] if i + 1 < len(starts) else len(markdown_text))]}
         for i, (_, body_start, title) in enumerate(starts)
     ]
+
+
+def _near_page_match(markdown_text, cursor, page, title_re):
+    """'<page> <Title>' where the printed page is within 3 of the TOC's (Anthropic's 424B4 TOC is
+    one page off). The title must start with a capital, so '10 business days' is not 'BUSINESS'."""
+    if not page.isdigit():
+        return None
+    for m in re.finditer(rf'(?<![\w.])(\d{{1,3}})\s+({title_re})', markdown_text[cursor:], re.IGNORECASE):
+        if abs(int(m.group(1)) - int(page)) <= 3 and m.group(2)[0].isupper():
+            return re.compile(re.escape(m.group())).search(markdown_text, cursor + m.start())
+    return None
+
+
+def _title_case_match(markdown_text, cursor, title_re):
+    """Last resort: the title in any case with no page number, starting with a capital
+    (short closing sections that share a page, e.g. 'Experts' after 'Legal Matters')."""
+    for m in re.finditer(rf'(?<!\w){title_re}(?!\w)', markdown_text[cursor:], re.IGNORECASE):
+        if m.group()[0].isupper():
+            return re.compile(re.escape(m.group())).search(markdown_text, cursor + m.start())
+    return None
 
 
 _SMALL_WORDS = {'a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with'}

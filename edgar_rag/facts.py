@@ -230,7 +230,8 @@ SEGMENT_FACTS = {
         ("us-gaap:DepreciationDepletionAndAmortization", "us-gaap:DepreciationAndAmortization", "us-gaap:Depreciation")),
     "edgar_rag_SegmentAssets": ("Segment assets", ("us-gaap:Assets",)),
 }
-_SEGMENT_NAME = re.compile(r"(?:Statement, Business )?Segments: (.+?)(?=, [^,:]+: |$)")
+# Nvidia's 10-Qs label the axis "Schedule Of Segment Reporting In formation By Segment: ...".
+_SEGMENT_NAME = re.compile(r"(?:(?:Statement, Business )?Segments|By Segment): (.+?)(?=, [^,:]+: |$)")
 
 
 # The same segment under different member labels across filings (keeps one series per segment).
@@ -239,6 +240,19 @@ SEGMENT_ALIASES = {
     "Corporate Segment and Other Operating Segment": "Corporate and Other",
     "Dominion Energy South Carolina Inc": "Dominion Energy South Carolina",
     "DESC": "Dominion Energy South Carolina",
+    # American Electric Power: abbreviated member labels from 2023
+    "AEPTHCo": "AEP Transmission Holdco",
+    "G&M": "Generation and Marketing",
+    "Generation And Marketing": "Generation and Marketing",
+    "T&D": "Transmission and Distribution Utilities",
+    "Transmission And Distribution Utilities": "Transmission and Distribution Utilities",
+    "VIU": "Vertically Integrated Utilities",
+    # Constellation: the regions as named in Exelon Generation's filings (comparatives before the 2022 spin-off)
+    "Constellation ERCOT": "ERCOT",
+    "Constellation Mid Atlantic": "Mid-Atlantic",
+    "Constellation Midwest": "Midwest",
+    "Constellation New York": "New York",
+    "Constellation Other Regions": "Other Power Regions",
 }
 
 
@@ -248,6 +262,9 @@ def segment_name(full_dimension_label):
     if not m:
         return None
     name = m.group(1).strip()
+    if name in SEGMENT_ALIASES:
+        return SEGMENT_ALIASES[name]
+    name = re.sub(r"(?<=\w) Segment$", "", name)  # Vistra: "East Segment" until 2023, then "East"
     return SEGMENT_ALIASES.get(name, name)
 
 

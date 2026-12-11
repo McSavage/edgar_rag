@@ -106,6 +106,19 @@ def test_toc_sections_and_paragraph_splitting():
     secs = toc_sections(md)
     assert [s["name"] for s in secs] == ["Prospectus Summary", "Risk Factors", "Business"]
     assert secs[1]["content"].strip().startswith("Investing is risky.")
+    # No dot leaders, title-case body headings printed one page later than the TOC says, and
+    # closing sections with no page number. An all-caps row in a later table is not a TOC entry.
+    md = ("Table of Contents\n\n| PROSPECTUS SUMMARY | 5 |\n| RISK FACTORS | 30 |\n| BUSINESS | 186 |\n"
+          "| LEGAL MATTERS | 348 |\n| EXPERTS | 348 |\n\n"
+          "Some text, see “Risk Factors” and our 10 business days. "
+          "6 Prospectus Summary This summary highlights things. "
+          "31 Risk Factors Investing is risky. "
+          "187 Business We build models. 349 Legal Matters Counsel opines. Experts The auditors audited.\n\n"
+          "| TOTAL | 12 |\n")
+    secs = toc_sections(md)
+    assert [s["name"] for s in secs] == ["Prospectus Summary", "Risk Factors", "Business", "Legal Matters", "Experts"]
+    assert secs[1]["content"].strip() == "Investing is risky."
+    assert secs[3]["content"].strip() == "Counsel opines."
     long_para = " ".join(["This is a sentence of moderate length."] * 60)
     assert all(len(p) <= 1200 for p in split_long_paragraphs(long_para).split("\n\n"))
 
@@ -131,6 +144,10 @@ def test_segment_name():
     # Aliases keep one series when a company relabels the same segment.
     assert segment_name("Segments: Corporate Segment and Other Operating Segment") == "Corporate and Other"
     assert segment_name("Segments: DESC") == "Dominion Energy South Carolina"
+    assert segment_name("Consolidation Items: Operating Segments, Schedule Of Segment Reporting In formation "
+                        "By Segment: Compute & Networking") == "Compute & Networking"
+    assert segment_name("Segments: East Segment") == "East"
+    assert segment_name("Segments: VIU") == "Vertically Integrated Utilities"
     assert segment_name(None) is None
 
 

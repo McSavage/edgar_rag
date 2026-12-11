@@ -41,6 +41,22 @@ COMPANIES = [
     # prospectus (424B4) is ingested for its risk factors / business / MD&A narrative.
     CompanySpec("SPCX", 1181412, "SpaceX", "Space launch and satellite connectivity",
                 ("Space Exploration Technologies", "Starlink"), extra_forms=("424B4",)),
+    # Fiscal year ends late January on a 52/53-week calendar; quarters are labelled from
+    # XBRL period dates (facts.fiscal_labels), never calendar arithmetic.
+    CompanySpec("NVDA", 1045810, "NVIDIA", "AI chip supplier", ("Nvidia",)),
+    # IPO'd November 2026 as ANT (424B4 2026-11-19). edgartools has no ticker mapping for it
+    # yet, hence the CIK. Narrative from the prospectus until its first 10-Q/10-K.
+    CompanySpec("ANT", 2130357, "Anthropic", "AI lab", ("Anthropic PBC", "Claude"), extra_forms=("424B4",)),
+    # Independent power producers: hyperscaler PPAs, i.e. the market price of firm power.
+    # CEG spun off from Exelon in February 2022; Talen relisted in 2024 (10-Qs from August 2024).
+    CompanySpec("CEG", 1868275, "Constellation Energy", "Independent power producer",
+                ("Constellation", "Constellation Energy Generation")),
+    CompanySpec("VST", 1692819, "Vistra", "Independent power producer", ("Vistra Energy", "Luminant")),
+    CompanySpec("TLN", 1622536, "Talen Energy", "Independent power producer", ("Talen", "Susquehanna")),
+    # Regulated utilities: parents of the AEP, ComEd and PECO PJM zones.
+    CompanySpec("AEP", 4904, "American Electric Power", "Regulated utility",
+                ("Appalachian Power", "AEP Ohio", "Indiana Michigan Power")),
+    CompanySpec("EXC", 1109357, "Exelon", "Regulated utility", ("ComEd", "Commonwealth Edison", "PECO", "BGE", "Pepco")),
 ]
 COMPANIES_BY_TICKER = {c.ticker: c for c in COMPANIES}
 TICKERS = [c.ticker for c in COMPANIES]
