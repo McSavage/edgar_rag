@@ -406,6 +406,7 @@ RPO_CONCEPT = "edgar_rag_RemainingPerformanceObligation"
 RPO_LABEL = "Remaining performance obligations (contracted revenue not yet recognized)"
 _RPO_SOURCE = "us-gaap:RevenueRemainingPerformanceObligation"
 _RPO_TIMING_AXIS = "dim_us-gaap_RevenueRemainingPerformanceObligationExpectedTimingOfSatisfactionStartDateAxis"
+_PRODUCT_AXIS = "dim_srt_ProductOrServiceAxis"
 
 _PPE_CLASS_AXIS = "dim_us-gaap_PropertyPlantAndEquipmentByTypeAxis"
 _PPE_GROSS_SOURCES = (
@@ -470,6 +471,14 @@ def _add_backlog_facts(rows, all_df, plain):
         tranches = group.drop_duplicates(_RPO_TIMING_AXIS)
         rows.add(tranches.iloc[0], "backlog", RPO_CONCEPT, RPO_LABEL, standard_concept=std,
                  value=float(tranches["numeric_value"].sum()) / 1_000_000, unit="USD_millions")
+    # Talen tags its one-row backlog table on the product/service axis, with no undimensioned
+    # total (Sep 2025 - Mar 2026 only on that axis and the timing axis together). Sum across
+    # members; rows.add skips any date already given a total above, so this only fills gaps.
+    for axes in ((_PRODUCT_AXIS,), (_PRODUCT_AXIS, _RPO_TIMING_AXIS)):
+        for _, group in _with_only(source, *axes).groupby("period_instant"):
+            parts = group.drop_duplicates(list(axes))
+            rows.add(parts.iloc[0], "backlog", RPO_CONCEPT, RPO_LABEL, standard_concept=std,
+                     value=float(parts["numeric_value"].sum()) / 1_000_000, unit="USD_millions")
     for _, f in _with_only(source, SEGMENT_AXIS).iterrows():
         name = segment_name(f["full_dimension_label"])
         if name:
