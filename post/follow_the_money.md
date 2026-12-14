@@ -1,24 +1,28 @@
 # Who gets paid for the AI build-out
 
-[My last post](ai_buildout_in_the_filings.md) followed the spenders. Five hyperscalers and CoreWeave now spend about $230B a quarter on capex. On top of that they hold $1.3 trillion of signed data-center leases that have not yet started. That post answered the question of who is buying. This one asks who is selling.
+[My last post](ai_buildout_in_the_filings.md) followed the spenders. Five hyperscalers and CoreWeave now spend about $240B a quarter on capex. On top of that they hold $1.35 trillion of signed data-center leases that have not yet started. That post answered the question of who is buying. This one asks who is selling.
 
-So I added seven companies to the database, chosen because each sits on the other side of those contracts. NVIDIA sells the chips. Anthropic, which listed on Nasdaq in November, is a lab buying compute. Constellation, Vistra and Talen are power producers selling electricity to data centers under 20-year contracts. AEP and Exelon join Dominion as regulated utilities; between them they own the wires in four PJM zones (Dominion's DOM, AEP's own zone, and Exelon's ComEd and PECO). The database now holds 319 filings, about 94,000 reported figures and 101,000 passages of text from 15 companies, through the filings of early December 2026.
+So I added seven companies to the database, chosen because each sits on the other side of those contracts. NVIDIA sells the chips. Anthropic, which listed on Nasdaq in November, is a lab buying compute. Constellation, Vistra and Talen are power producers selling electricity to data centers under 20-year contracts. AEP and Exelon join Dominion as regulated utilities; between them they own the wires in four PJM zones (Dominion's DOM, AEP's own zone, and Exelon's ComEd and PECO). The database now holds 320 filings, about 102,000 reported figures, 107,000 passages of text and 36,000 tables from 15 companies, through the filings of early December 2026.
 
-All figures are from the filings themselves. Where a figure appears only in the text of a filing and not in its tagged financial data, I say so.
+All figures are from the filings themselves, as of 13 December 2026. The database is updated as new filings arrive. Where a figure appears only in the text of a filing and not in its tagged financial data, I say so.
 
-## 1. Half of the buyers' capex shows up as NVIDIA revenue
+## 1. NVIDIA's hyperscale sales equal about a quarter of the buyers' capex
 
-Since mid-2023, NVIDIA's quarterly revenue has been about half of what the hyperscalers and CoreWeave spend on capex in the same quarter. Before that it was about a sixth.
+In the quarter to October 2026, NVIDIA sold $60.1B to what it calls hyperscale customers: the public clouds and the largest consumer internet companies. That equals 25% of the $240B that the five hyperscalers and CoreWeave spent on capex in the same quarter. Since the start of 2025 the share has been between 24% and 32%.
 
 ![Hyperscaler and CoreWeave capex against NVIDIA revenue](figures/fm01_nvidia_vs_capex.png)
 
+Measured by NVIDIA's total revenue, the ratio is about twice as high. It has been around half since mid-2023; in 2020 and 2022 it was about a sixth.
+
 | | 2020 | 2022 | 2023 | 2024 | 2025 | Latest four quarters |
 |---|---|---|---|---|---|---|
-| Capex, five hyperscalers + CoreWeave, $B | 97 | 158 | 154 | 248 | 422 | 709 |
-| NVIDIA revenue, $B | 17 | 27 | 61 | 131 | 216 | 362 |
-| Ratio | 17% | 17% | 40% | 53% | 51% | 51% |
+| Capex, five hyperscalers + CoreWeave, $B | 97 | 158 | 154 | 248 | 422 | 719 |
+| NVIDIA total revenue, $B | 17 | 27 | 61 | 131 | 216 | 362 |
+| Ratio | 17% | 17% | 40% | 53% | 51% | 50% |
 
-This does not mean half of every capex dollar goes to NVIDIA. Capex also buys land, buildings, power equipment and other chips (Amazon's Trainium, Google's TPUs). And NVIDIA sells to many buyers besides these six. In its own words, hyperscalers were "approximately 50%" of its data center revenue in the quarter to April 2026. What stands out is how steady the ratio has been for three years, while both sides grew about sixfold.
+This does not mean half of every capex dollar goes to NVIDIA. Capex also buys land, buildings, power equipment and other chips (Amazon's Trainium, Google's TPUs). And NVIDIA sells to many buyers besides these six: hyperscale customers were 56% of its data center revenue in the quarter to October 2026. What stands out is how steady the ratio has been for three years, while both sides grew about sixfold.
+
+The hyperscale match is not exact either. NVIDIA does not name the companies in the group, and it counts AI clouds separately. In August 2026 it also moved one company into the group and restated earlier periods; I use the restated figures. The filings give no hyperscale figure for the quarter to January 2026, hence the gap in the line.
 
 The customer list is short. In the quarter to October 2026, three direct customers accounted for 14%, 11% and 11% of NVIDIA's revenue. NVIDIA also notes that "one AI research and deployment company contributed a meaningful amount of our revenue by purchasing cloud services from our customers". In other words, a lab rents capacity from the clouds, and the clouds buy NVIDIA hardware to provide it.
 
@@ -40,7 +44,7 @@ NVIDIA is no longer only a seller. Its supply and capacity commitments to its ow
 
 ![NVIDIA supply and capacity commitments](figures/fm03_nvidia_commitments.png)
 
-These figures come from the text of the filings, not the tagged data. The July 2025 quarterly report gives the total only in a table, which my pipeline does not read, hence the gap. (From that quarter on, NVIDIA also splits out cloud-service and investment commitments. The figures here cover supply and capacity only.)
+These figures come from the text of the filings, not the tagged data. The figures cover supply and capacity only, with one exception. The July 2025 quarterly report gives a single total of $45.8B that also includes cloud-service, investment and other commitments, so the hollow bar for that quarter is an upper limit.
 
 Three other commitments point the same way:
 
@@ -88,7 +92,7 @@ These sellers are mostly not building. Their capex runs at 0.9 to 2.8 times depr
 
 ![Capex as a multiple of depreciation](figures/fm06_who_builds.png)
 
-Over the last four quarters, the three power producers spent $8B on capex, against $709B by the hyperscalers and CoreWeave: about $1 for every $90.
+Over the last four quarters, the three power producers spent $8B on capex, against $719B by the hyperscalers and CoreWeave: about $1 for every $90.
 
 ## 6. The wires: the utilities borrow to keep up
 
@@ -124,6 +128,6 @@ Following the money one link further changes the picture from the first post in 
 
 **For the cost of compute, two inputs became visible and one stayed hidden.** The price of FLOPs carries a large margin, and that margin is now measurable quarter by quarter. Delivery dates are measurable too, and they are long. The price of firm power is not: the filings give megawatts and terms, never dollars per megawatt-hour.
 
-Some cautions, in addition to those in the first post. NVIDIA's quarters are aligned to calendar quarters as described above. Anthropic's figures and NVIDIA's supply commitments are taken from filing text, not tagged data. Exelon's capex is the sum of its four utilities, because its consolidated figure included the generation business (now Constellation) until 2022. CoreWeave's capex-to-depreciation ratio is to June 2026, its latest complete quarter in the database.
+Some cautions, in addition to those in the first post. NVIDIA's quarters are aligned to calendar quarters as described above. Anthropic's figures and NVIDIA's supply commitments are taken from filing text, not tagged data. Exelon's capex is the sum of its four utilities, because its consolidated figure included the generation business (now Constellation) until 2022.
 
 The pipeline, and the script that draws every chart in this post (`post/follow_the_money_figures.py`), are on GitHub: https://github.com/McSavage/edgar_rag

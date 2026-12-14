@@ -86,6 +86,25 @@ def save(fig, name):
     print("wrote", name)
 
 
+def nvidia_hyperscale():
+    """NVIDIA's Hyperscale revenue by calendar quarter ($B), on its current customer grouping.
+
+    In its 10-Q of August 2026 NVIDIA moved one company from AI Clouds into Hyperscale and recast
+    prior periods, but the first quarter was only ever reported on its own before that. So first
+    quarters are the recast half-year minus the recast second quarter. No filing gives the quarter
+    to January 2026.
+    """
+    h = sql("""SELECT period_start, period_end, duration_days AS days, value::float / 1000 AS value
+               FROM financial_facts_clean WHERE ticker = 'NVDA' AND label = 'Revenue by product: Hyperscale'""")
+    h["period_start"], h["period_end"] = pd.to_datetime(h["period_start"]), pd.to_datetime(h["period_end"])
+    quarters = h[h["days"] < 100].set_index("period_end")["value"].to_dict()
+    for half in h[h["days"].between(150, 200)].itertuples():
+        first = h[(h["days"] < 100) & (h["period_start"] == half.period_start)]["period_end"].iloc[0]
+        quarters[first] = half.value - quarters[half.period_end]
+    s = pd.DataFrame({"ticker": "NVDA", "period_end": list(quarters), "value": list(quarters.values())})
+    return s.assign(cal_q=calendar_quarter(s)).set_index("cal_q")["value"].sort_index()
+
+
 # --------------------------------------------------------------------------------------
 # 1. NVIDIA revenue against hyperscaler + CoreWeave capex
 # --------------------------------------------------------------------------------------
@@ -96,6 +115,8 @@ def fig_nvidia_share():
     capex = cap[complete].sum(axis=1)
     d = pd.DataFrame({"capex": capex, "nvda": rev}).loc["2020Q1":].dropna() / 1000
     d["ratio"] = 100 * d["nvda"] / d["capex"]
+    d["hyperscale"] = nvidia_hyperscale()
+    d["hyperscale_ratio"] = 100 * d["hyperscale"] / d["capex"]
 
     fig, axes = plt.subplots(1, 2, figsize=(14, 4.6), gridspec_kw={"width_ratios": [1.5, 1]})
     ax = axes[0]
@@ -111,10 +132,13 @@ def fig_nvidia_share():
     ax = axes[1]
     xs = d.index.to_timestamp(how="end")
     ax.plot(xs, d["ratio"], color=CHIPS)
-    ax.annotate(f" {d['ratio'].iloc[-1]:.0f}%", (xs[-1], d["ratio"].iloc[-1]), fontsize=9, va="center")
+    ax.plot(xs, d["hyperscale_ratio"], color=CHIPS, linestyle=(0, (2, 1)), marker="o", markersize=4)
+    for col, name in (("ratio", "Total"), ("hyperscale_ratio", "Hyperscale\n customers only")):
+        ax.annotate(f" {name} {d[col].iloc[-1]:.0f}%", (xs[-1], d[col].iloc[-1]), fontsize=9, va="center")
+    ax.set_xlim(right=xs[-1] + pd.Timedelta(days=700))
     ax.set_ylim(0, 65)
     ax.yaxis.set_major_formatter(mpl.ticker.PercentFormatter(decimals=0))
-    ax.xaxis.set_major_locator(mpl.dates.YearLocator())
+    ax.set_xticks([pd.Timestamp(y, 1, 1) for y in range(xs[0].year, xs[-1].year + 1)])  # none under the end labels
     ax.xaxis.set_major_formatter(mpl.dates.DateFormatter("%Y"))
     ax.set_title("NVIDIA revenue as % of that capex")
     plt.tight_layout()
@@ -180,10 +204,12 @@ NVDA_SUPPLY = [  # (quarter end, $B, filing) - "inventory purchase and long-term
     ("2023-04-30", 7.27, "10-Q 2023-05"), ("2023-07-30", 11.15, "10-Q 2023-08"), ("2023-10-29", 17.11, "10-Q 2023-11"),
     ("2024-01-28", 16.1, "10-K 2024-02"), ("2024-04-28", 18.8, "10-Q 2024-05"), ("2024-07-28", 27.8, "10-Q 2024-08"),
     ("2024-10-27", 28.9, "10-Q 2024-11"), ("2025-01-26", 30.8, "10-K 2025-02"), ("2025-04-27", 29.8, "10-Q 2025-05"),
+    # 2025-07-27 is missing: that 10-Q gives only the total of all commitments (NVDA_JUL25_ALL).
     ("2025-10-26", 50.3, "10-Q 2025-11"),  # reworded: "manufacturing production, long-term supply and capacity ... commitments"
     ("2026-01-25", 95.2, "10-K 2026-02"), ("2026-04-26", 119.0, "10-Q 2026-08 (prior quarter)"),
     ("2026-07-26", 279.0, "10-Q 2026-08"), ("2026-10-25", 390.0, "10-Q 2026-12"),
 ]
+NVDA_JUL25_ALL = 45.774  # 10-Q 2025-08, note 11: also cloud-service, investment and other commitments
 
 
 def fig_nvidia_commitments():
@@ -193,8 +219,11 @@ def fig_nvidia_commitments():
     ax.bar(d["date"], d["value"], width=60, color=CHIPS)
     for r in d.itertuples():
         ax.annotate(f"${r.value:,.0f}B", (r.date, r.value), ha="center", va="bottom", fontsize=8.5)
-    ax.annotate("Jul 2025: total is\nin a table the\npipeline drops", (pd.Timestamp("2025-07-27"), 70), ha="center",
-                fontsize=8.5, color=MUTED)
+    jul = pd.Timestamp("2025-07-27")
+    ax.bar([jul], [NVDA_JUL25_ALL], width=60, facecolor="none", edgecolor=CHIPS, linewidth=1.2, linestyle="--")
+    ax.annotate(f"${NVDA_JUL25_ALL:,.0f}B", (jul, NVDA_JUL25_ALL), ha="center", va="bottom", fontsize=8.5, color=MUTED)
+    ax.annotate("Jul 2025: all commitments,\nnot only supply and capacity", (jul, NVDA_JUL25_ALL + 18), xytext=(jul, 110),
+                ha="center", fontsize=8.5, color=MUTED, arrowprops={"arrowstyle": "-", "color": MUTED, "linewidth": 0.8})
     ax.xaxis.set_major_locator(mpl.dates.YearLocator())
     ax.xaxis.set_major_formatter(mpl.dates.DateFormatter("%Y"))
     ax.set_title("NVIDIA: supply and capacity commitments at each quarter end ($B)")

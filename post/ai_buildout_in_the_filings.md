@@ -2,13 +2,13 @@
 
 I started this project to work out a number: the levelised cost of compute, in dollars per petaFLOP-hour, for a data center. I did not expect SEC filings to help much. Companies report capital expenditure as one line, and that line says nothing about megawatts, servers or what is still under construction.
 
-I was half right. The headline numbers are thin. But the notes to the financial statements hold more than I expected, and nobody reads them side by side. So I built a pipeline that pulls every 10-K and 10-Q since 2020 for Amazon, Alphabet, Meta, Microsoft, Oracle, CoreWeave, Dominion Energy and SpaceX into a database: about 47,000 reported figures and 45,000 passages of text from 176 filings, through Q3 2026.
+I was half right. The headline numbers are thin. But the notes to the financial statements hold more than I expected, and nobody reads them side by side. So I built a pipeline that pulls every 10-K and 10-Q since 2020 for Amazon, Alphabet, Meta, Microsoft, Oracle, CoreWeave, Dominion Energy and SpaceX into a database: about 52,000 reported figures and 50,000 passages of text from 177 filings, through Q3 2026.
 
-Here is what it shows. All figures are from the filings themselves.
+Here is what it shows. All figures are from the filings themselves, as of 13 December 2026. The database is updated as new filings arrive.
 
-## 1. Capex has grown elevenfold in six years
+## 1. Capex has grown almost twelvefold in six years
 
-Quarterly capital spending by the five hyperscalers and CoreWeave went from $21B in the first quarter of 2020 to $230B in the third quarter of 2026.
+Quarterly capital spending by the five hyperscalers and CoreWeave went from $21B in the first quarter of 2020 to $240B in the third quarter of 2026.
 
 ![Quarterly cash capex, five hyperscalers plus CoreWeave](figures/01_quarterly_capex.png)
 
@@ -33,11 +33,11 @@ Capex as a share of revenue has more than doubled at every company since 2021. T
 | Alphabet | 34% | 89% |
 | Amazon | 27% | 128% |
 | Oracle | 105% | 161% |
-| CoreWeave | 271% | 298% |
+| CoreWeave | 279% | 384% |
 
 Oracle's capex over the last four quarters was larger than its revenue.
 
-## 3. The shadow pipeline: $1.3 trillion of leases that have not started
+## 3. The shadow pipeline: $1.35 trillion of leases that have not started
 
 This is the number I did not know existed. Each company discloses, in one sentence of its lease note, the future payments on leases it has signed but that have not yet begun. These are mostly data centers someone else is building. They are not on the balance sheet and not in capex.
 
@@ -46,13 +46,13 @@ This is the number I did not know existed. Each company discloses, in one senten
 | | Latest, $B | Two years earlier, $B |
 |---|---|---|
 | Microsoft | 365 | 116 |
-| Meta | 356 | 19 |
+| Meta | 356 | 18 |
 | Oracle | 288 | 23 |
 | Amazon | 165 | 50 |
 | Alphabet | 131 | 4 |
-| CoreWeave | 36 | n/a |
+| CoreWeave | 47 | n/a |
 
-Across the six that is $1,339B. These are undiscounted totals over lease terms of up to about 20 years, so they are a measure of committed capacity, not of one year's spending.
+Across the six that is $1,351B. These are undiscounted totals over lease terms of up to about 20 years, so they are a measure of committed capacity, not of one year's spending.
 
 ## 4. Demand on paper, and capacity not yet switched on
 
@@ -60,7 +60,7 @@ Two more figures from the notes. Remaining performance obligations are signed cu
 
 ![Contracted revenue backlog and construction in progress](figures/04_backlog_and_construction.png)
 
-Microsoft, Oracle, Amazon and Alphabet each report a backlog between $568B and $683B. For Oracle that is 9 times its annual revenue; for CoreWeave, 14 times. Alphabet has $145B of assets not yet in service, close to a full year of its capex.
+Microsoft, Oracle, Amazon and Alphabet each report a backlog between $568B and $683B. For Oracle that is 9 times its annual revenue; for CoreWeave, 13 times. Alphabet has $145B of assets not yet in service, close to a full year of its capex.
 
 ## 5. Cash capex understates the build-out
 
@@ -96,11 +96,11 @@ Indexed to 2020, hyperscaler capex is up sevenfold and Dominion's has doubled. A
 
 ## 9. CoreWeave, the pure play
 
-CoreWeave's filings carry the one physical quantity in the whole dataset: megawatts of contracted power not yet delivered, 748 MW at mid-2026.
+CoreWeave's filings carry the one physical quantity among the figures I extracted: megawatts of contracted power not yet delivered, 807 MW at the end of September 2026.
 
 ![CoreWeave: revenue, capex, debt, leases and contracted power](figures/09_coreweave.png)
 
-Quarterly revenue reached $2.6B, against $6.4B of capex in the same quarter and $25B of debt a quarter earlier.
+Quarterly revenue reached $3.7B in the third quarter of 2026, against $9.4B of capex in the same quarter and $47B of debt at the end of it.
 
 ## 10. Power is now a risk factor
 
