@@ -53,11 +53,13 @@ def _ingest_facts(conn, filing, spec, fye):
     return status, n
 
 
-def _ingest_chunks(conn, filing, spec):
-    rows, status = narrative.extract_narrative_chunks(filing, spec.ticker)
+def _ingest_chunks(conn, filing, spec, fye):
+    """Returns (status, text chunks, table chunks)."""
+    rows, status = narrative.extract_narrative_chunks(filing, spec.ticker, fye)
     conn.execute(text("DELETE FROM document_chunks WHERE accession = :a"), {"a": filing.accession_number})
-    n = db.bulk_insert(conn, "document_chunks", rows, narrative.CHUNK_COLUMNS)
-    return status, n
+    db.bulk_insert(conn, "document_chunks", rows, narrative.CHUNK_COLUMNS)
+    n_text = sum(r["kind"] == "text" for r in rows)
+    return status, n_text, len(rows) - n_text
 
 
 def process_filing(filing, spec, fye, do_facts=True, do_chunks=True):
@@ -75,11 +77,11 @@ def process_filing(filing, spec, fye, do_facts=True, do_chunks=True):
             fields.update(facts_status=status, n_facts=n)
             print(f"      facts: {n} ({status})")
         if do_chunks:
-            status, n = _ingest_chunks(conn, filing, spec)
+            status, n, n_tables = _ingest_chunks(conn, filing, spec, fye)
             if status == "ok" and n == 0:
                 status = "empty"  # parsed, but no narrative sections found: worth a look
-            fields.update(chunks_status=status, n_chunks=n)
-            print(f"      chunks: {n} ({status})")
+            fields.update(chunks_status=status, n_chunks=n, n_tables=n_tables)
+            print(f"      chunks: {n} text, {n_tables} table ({status})")
         conn.execute(text(f"UPDATE filings SET {', '.join(f'{k} = :{k}' for k in fields)}, error = NULL, processed_at = now() "
                           "WHERE accession = :accession"), {**fields, "accession": filing.accession_number})
 
@@ -141,6 +143,15 @@ def derive_quarters(conn, spec, fye):
     print(f"  ✓ {spec.ticker}: derived {n} quarterly values from year-to-date differences")
 
 
+def _index_chunks(embed):
+    """Corpus-level steps after chunks change: BM25 statistics, then embeddings."""
+    print()
+    with db.get_engine().begin() as conn:
+        db.refresh_lexical_stats(conn)
+    if embed:
+        embeddings.embed_pending()
+
+
 def update(tickers=None, dry_run=False, embed=True):
     """Ingest every in-scope filing not yet processed successfully, then embed new chunks."""
     db.migrate()
@@ -179,9 +190,8 @@ def update(tickers=None, dry_run=False, embed=True):
         if todo:
             with db.get_engine().begin() as conn:
                 finalize(conn, spec, fye)
-    if embed and not dry_run:
-        print()
-        embeddings.embed_pending()
+    if not dry_run:
+        _index_chunks(embed)
 
 
 def rebuild_facts(tickers=None):
@@ -230,9 +240,7 @@ def rebuild_chunks(tickers=None, accessions=None, embed=True):
                 with db.get_engine().begin() as conn:
                     conn.execute(text("UPDATE filings SET chunks_status = 'failed', error = :e WHERE accession = :a"),
                                  {"e": str(e)[:2000], "a": f.accession_number})
-    if embed:
-        print()
-        embeddings.embed_pending()
+    _index_chunks(embed)
 
 
 def rebuild_series(tickers=None):
@@ -252,17 +260,18 @@ def status():
                    count(*) FILTER (WHERE f.facts_status = 'failed' OR f.chunks_status IN ('failed', 'empty')) AS failed,
                    (SELECT count(*) FROM financial_facts x WHERE x.ticker = f.ticker AND NOT x.is_derived) AS facts,
                    (SELECT count(*) FROM financial_facts x WHERE x.ticker = f.ticker AND x.is_derived) AS derived,
-                   (SELECT count(*) FROM document_chunks c WHERE c.ticker = f.ticker) AS chunks,
+                   (SELECT count(*) FROM document_chunks c WHERE c.ticker = f.ticker AND c.kind = 'text') AS chunks,
+                   (SELECT count(*) FROM document_chunks c WHERE c.ticker = f.ticker AND c.kind = 'table') AS tables,
                    (SELECT count(embedding) FROM document_chunks c WHERE c.ticker = f.ticker) AS embedded
             FROM filings f GROUP BY f.ticker ORDER BY f.ticker
         """)).fetchall()
-    print(f"{'ticker':6} {'filings':>7} {'first':>10} {'last':>10} {'failed':>6} {'facts':>7} {'derived':>7} {'chunks':>7} {'embedded':>8}")
-    tot = [0] * 6
-    for t, n, lo, hi, failed, nf, nd, nc, ne in rows:
-        print(f"{t:6} {n:7} {lo!s:>10} {hi!s:>10} {failed:6} {nf:7,} {nd:7,} {nc:7,} {ne:8,}")
-        for i, v in enumerate((n, failed, nf, nd, nc, ne)):
+    print(f"{'ticker':6} {'filings':>7} {'first':>10} {'last':>10} {'failed':>6} {'facts':>7} {'derived':>7} {'text':>7} {'tables':>7} {'embedded':>8}")
+    tot = [0] * 7
+    for t, n, lo, hi, failed, nf, nd, nc, nt, ne in rows:
+        print(f"{t:6} {n:7} {lo!s:>10} {hi!s:>10} {failed:6} {nf:7,} {nd:7,} {nc:7,} {nt:7,} {ne:8,}")
+        for i, v in enumerate((n, failed, nf, nd, nc, nt, ne)):
             tot[i] += v
-    print(f"{'total':6} {tot[0]:7} {'':>10} {'':>10} {tot[1]:6} {tot[2]:7,} {tot[3]:7,} {tot[4]:7,} {tot[5]:8,}")
+    print(f"{'total':6} {tot[0]:7} {'':>10} {'':>10} {tot[1]:6} {tot[2]:7,} {tot[3]:7,} {tot[4]:7,} {tot[5]:7,} {tot[6]:8,}")
     from . import checks
     thin = checks.thin_filings()
     if not thin.empty:

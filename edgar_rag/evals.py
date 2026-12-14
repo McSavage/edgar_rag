@@ -3,6 +3,7 @@
     python -m edgar_rag eval                    # data level: stored values only (no API calls)
     python -m edgar_rag eval --level retrieval  # + routing and retrieval (Claude router, Voyage)
     python -m edgar_rag eval --level answer     # + the synthesized answer (one more Claude call each)
+    python -m edgar_rag eval --level search     # text and table search alone, on evals/retrieval.json (Voyage only)
     python -m edgar_rag eval --ids amzn-capex-quarters msft-ic-fy23-q4
 
 Cases live in evals/golden.json. Each may carry:
@@ -16,10 +17,18 @@ Cases live in evals/golden.json. Each may carry:
 
 Levels build on each other, so a failure is attributed to the first stage that breaks:
 wrong data, then wrong routing, then missed retrieval, then a wrong answer.
+
+The search level stands apart: it measures recall rather than pass/fail, on 182 cases in
+evals/retrieval.json. Each was written by Claude from one sampled passage or table (a question in
+an analyst's words, and a terse keyword query), with a verbatim quote as the answer key: a result
+counts if a retrieved chunk of that company contains the quote, whichever filing it is from. A
+passage that answers the question in other words is counted as a miss, so the figures are for
+comparing versions of the search, not absolute quality.
 """
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pandas as pd
@@ -28,7 +37,8 @@ from sqlalchemy import text
 from . import config, db
 
 GOLDEN_PATH = config.PROJECT_ROOT / "evals" / "golden.json"
-LEVELS = ("data", "retrieval", "answer")
+RETRIEVAL_PATH = config.PROJECT_ROOT / "evals" / "retrieval.json"
+LEVELS = ("data", "retrieval", "answer", "search")
 
 
 def load_cases(ids=None):
@@ -132,10 +142,48 @@ def check_answer(case, answer):
     return failures
 
 
+def _plain(text_):
+    return re.sub(r"[^a-z0-9]+", "", text_.lower())
+
+
+def run_search(ids=None, depth=20):
+    """Recall of search_narrative on evals/retrieval.json, by kind of passage and style of query."""
+    from .query import search_narrative
+    cases = [c for c in json.loads(RETRIEVAL_PATH.read_text()) if not ids or c["id"] in ids]
+    jobs = [(c, style) for c in cases for style in ("question", "keywords")]
+
+    def rank(job):
+        case, style = job
+        found = search_narrative(case[style], case["tickers"], limit=depth, min_relevance=0)
+        quote = _plain(case["quote"])
+        return next((i + 1 for i, t in enumerate(found.get("chunk_text", [])) if quote in _plain(t)), None)
+
+    with ThreadPoolExecutor(4) as pool:
+        ranks = list(pool.map(rank, jobs))
+    df = pd.DataFrame({"kind": [c["kind"] for c, _ in jobs], "query": [s for _, s in jobs],
+                       "rank": pd.array(ranks, dtype="Float64")})
+
+    def summary(g):
+        r = g["rank"].astype(float)
+        return pd.Series({"cases": len(g), "recall@5": (r <= 5).mean(), "recall@10": (r <= 10).mean(),
+                          "recall@20": (r <= 20).mean(), "MRR": (1 / r).fillna(0).mean()})
+
+    table = pd.concat([pd.DataFrame([summary(g).rename(f"{k[0]} / {k[1]}") for k, g in df.groupby(["kind", "query"])]),
+                       pd.DataFrame([summary(df).rename("all")])])
+    print(table.round(3).astype({"cases": int}).to_string())
+    missed = [f"  {c['id']} ({s}): {c[s]}" for (c, s), r in zip(jobs, ranks) if r is None]
+    if missed:
+        print(f"\nNot in the top {depth}:\n" + "\n".join(missed))
+    return table
+
+
 def run(level="data", ids=None):
     """Run the golden cases up to `level`. Prints a line per case; returns the number that failed."""
     if level not in LEVELS:
         raise SystemExit(f"level must be one of {LEVELS}")
+    if level == "search":
+        run_search(ids)
+        return 0
     cases, failed, rows = load_cases(ids), 0, []
     for case in cases:
         failures = check_data(case)

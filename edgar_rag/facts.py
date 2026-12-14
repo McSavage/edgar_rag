@@ -23,6 +23,8 @@ spending and are extracted with uniform labels (statement_type in parentheses):
   is tagged differently by every company, hence the per-company rules.
 - backlog (backlog), gross property and equipment by asset class (ppe) and non-lease
   purchase commitments (commitments): see the section further down.
+- revenue by product, service or customer class (product_revenue), e.g. NVIDIA's Data
+  Center platform, Azure, Oracle Cloud Infrastructure, Dominion's high-load customers.
 """
 
 import re
@@ -37,7 +39,7 @@ STATEMENTS = (
 )
 FLOW_STATEMENTS = ("income_statement", "cashflow")
 # Statement types whose duration facts get missing quarters derived.
-FLOW_FACT_STATEMENTS = ("income_statement", "cashflow", "segment", "leases")
+FLOW_FACT_STATEMENTS = ("income_statement", "cashflow", "segment", "leases", "product_revenue")
 
 
 # ── period classification ────────────────────────────────────
@@ -195,6 +197,7 @@ def extract_facts(filing, ticker, fye_month):
 
     statement_concepts = {concept for _, concept in concepts}
     _add_segment_facts(rows, all_df)
+    _add_product_revenue(rows, all_df)
     _add_lease_flow_facts(rows, by_concept, statement_concepts)
     _add_lease_commitments(rows, all_df, ticker, balance_date(filing, all_df))
     _add_backlog_facts(rows, all_df, plain)
@@ -289,6 +292,74 @@ def _add_segment_facts(rows, all_df):
                 name = segment_name(f["full_dimension_label"])
                 if name:
                     rows.add(f, "segment", concept, label, standard_concept=_key(source), segment=name)
+
+
+# ── revenue by product, service or customer class ────────────
+# The disaggregated-revenue note. NVIDIA's "Data Center" is here, not in its segments; so are
+# Azure, Oracle's cloud infrastructure and Dominion's "High Load" (data center) customers.
+# Members are stored as company-level line items labelled "Revenue by product: <name>". They
+# can nest (NVIDIA's Hyperscale is part of Data Center), so they need not sum to revenue.
+# The concept is built from the XBRL member, which survives rewording (Amazon's "Product"
+# became "Net product sales" under the same member).
+
+PRODUCT_REVENUE_LABEL = "Revenue by product: {}"
+_PRODUCT_AXIS = "dim_srt_ProductOrServiceAxis"
+_CHANNEL_AXIS = "dim_us-gaap_ContractWithCustomerSalesChannelAxis"  # Dominion: the customer class
+_REVENUE_SOURCES = ("us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:Revenues",
+                    "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax")
+_PRODUCT_NAME = re.compile(r"Product and Service: (.+?)(?=, [^,:]+: |$)")
+_CHANNEL_NAME = re.compile(r",? ?Contract with Customer, Sales Channel: (.+?)(?=, [^,:]+: |$)")
+
+
+def product_name(full_dimension_label):
+    """'Product and Service: Data Center (2)' -> 'Data Center'; a customer class is appended:
+    '... Regulated Electric Sales, Contract with Customer, Sales Channel: High Load' ->
+    'Regulated Electric Sales - High Load'."""
+    label = full_dimension_label or ""
+    channel = _CHANNEL_NAME.search(label)
+    product = _PRODUCT_NAME.search(_CHANNEL_NAME.sub("", label))
+    if not product:
+        return None
+    parts = [product.group(1)] + ([channel.group(1)] if channel else [])
+    # without footnote markers: "Taiwan (3)", "... instruments (Note 2)"
+    return " - ".join(re.sub(r"\s*\((?:Note )?\d+\)$", "", p.strip()) for p in parts)
+
+
+def _add_product_revenue(rows, all_df):
+    if _PRODUCT_AXIS not in all_df.columns:
+        return
+
+    def add(f):
+        name = product_name(f["full_dimension_label"])
+        if not name:
+            return
+        members = [f[a] for a in (_PRODUCT_AXIS, _CHANNEL_AXIS) if a in f.index and pd.notna(f[a])]
+        key = "_".join(re.sub(r"Member$", "", str(m).split(":", 1)[-1]) for m in members)
+        rows.add(f, "product_revenue", f"edgar_rag_ProductRevenue_{key}",
+                 PRODUCT_REVENUE_LABEL.format(name), standard_concept=_key(f["concept"]))
+
+    by_source = [all_df[all_df["concept"] == c] for c in _REVENUE_SOURCES]
+    for axes in ((_PRODUCT_AXIS,), (_PRODUCT_AXIS, _CHANNEL_AXIS)):
+        for facts_ in by_source:  # preference order: rows.add drops later duplicates
+            for _, f in _with_only(facts_, *axes).iterrows():
+                add(f)
+    # Alphabet, Meta and SpaceX tag products together with the segment they belong to. Where a
+    # product is sold by one segment that is the company figure; one split over several segments
+    # (Vistra, AEP) has no company total here and is skipped rather than summed.
+    for facts_ in by_source:
+        within = facts_[facts_[_PRODUCT_AXIS].notna()]
+        if SEGMENT_AXIS not in within.columns:
+            return
+        others = [c for c in within.columns if c.startswith("dim_")
+                  and c not in (SEGMENT_AXIS, _PRODUCT_AXIS, _CONSOLIDATION_AXIS)]
+        mask = within[SEGMENT_AXIS].notna() & within[others].isna().all(axis=1)
+        if _CONSOLIDATION_AXIS in within.columns:
+            mask &= within[_CONSOLIDATION_AXIS].isna() | (within[_CONSOLIDATION_AXIS] == _OPERATING_SEGMENTS)
+        within = within[mask]
+        for _, group in within.groupby(_PRODUCT_AXIS):
+            if group[SEGMENT_AXIS].nunique() == 1:
+                for _, f in group.iterrows():
+                    add(f)
 
 
 # ── lease facts ──────────────────────────────────────────────
@@ -406,7 +477,6 @@ RPO_CONCEPT = "edgar_rag_RemainingPerformanceObligation"
 RPO_LABEL = "Remaining performance obligations (contracted revenue not yet recognized)"
 _RPO_SOURCE = "us-gaap:RevenueRemainingPerformanceObligation"
 _RPO_TIMING_AXIS = "dim_us-gaap_RevenueRemainingPerformanceObligationExpectedTimingOfSatisfactionStartDateAxis"
-_PRODUCT_AXIS = "dim_srt_ProductOrServiceAxis"
 
 _PPE_CLASS_AXIS = "dim_us-gaap_PropertyPlantAndEquipmentByTypeAxis"
 _PPE_GROSS_SOURCES = (

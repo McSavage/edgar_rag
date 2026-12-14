@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS filings (
     facts_status   TEXT,          -- ok | none (no XBRL) | failed | legacy
     chunks_status  TEXT,          -- ok | failed
     n_facts        INTEGER,
-    n_chunks       INTEGER,
+    n_chunks       INTEGER,       -- text chunks
+    n_tables       INTEGER,       -- table chunks
     error          TEXT,
     processed_at   TIMESTAMP,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -67,7 +68,7 @@ CREATE TABLE IF NOT EXISTS financial_facts (
     ticker           TEXT NOT NULL,
     filing_type      TEXT NOT NULL,
     filing_date      DATE NOT NULL,
-    statement_type   TEXT NOT NULL,   -- balance_sheet | income_statement | cashflow | segment | leases | backlog | ppe | commitments
+    statement_type   TEXT NOT NULL,   -- balance_sheet | income_statement | cashflow | segment | leases | backlog | ppe | commitments | product_revenue
     concept          TEXT NOT NULL,   -- e.g. us-gaap_PaymentsToAcquirePropertyPlantAndEquipment
     label            TEXT NOT NULL,   -- company's own line-item label (uniform labels for segment/leases)
     standard_concept TEXT,
@@ -118,13 +119,31 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     ticker       TEXT NOT NULL,
     filing_date  DATE NOT NULL,
     filing_type  TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'text',   -- text | table
     section      TEXT,
     chunk_index  INTEGER,
+    context      TEXT,            -- company, form, period and section (narrative.chunk_context)
     chunk_text   TEXT NOT NULL,
-    embedding    vector,
+    embedding    vector,          -- of context + chunk_text
+    embedding_model TEXT,         -- vectors of different models are not comparable
+    tsv          tsvector GENERATED ALWAYS AS
+                 (to_tsvector('english'::regconfig, coalesce(context, '') || ' ' || chunk_text)) STORED,
     created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_chunks_dedupe ON document_chunks (accession, section, chunk_index);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chunks_dedupe ON document_chunks (accession, kind, section, chunk_index);
+CREATE INDEX IF NOT EXISTS idx_chunks_tsv ON document_chunks USING gin (tsv);
+
+-- Corpus statistics for BM25 (query.search_lexical), recomputed after ingest by
+-- refresh_lexical_stats: how many chunks contain each lexeme. Native ts_rank has no notion of
+-- term rarity, and the BM25 extensions need superuser rights and (mostly) PostgreSQL 17+.
+CREATE TABLE IF NOT EXISTS chunk_lexemes (
+    lexeme  TEXT PRIMARY KEY,
+    ndoc    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chunk_corpus (
+    n_chunks    INTEGER NOT NULL,
+    avg_length  DOUBLE PRECISION NOT NULL
+);
 """
 
 # Latest value per (company, series, unit, segment, exact period): reported beats
@@ -177,7 +196,7 @@ def _migrate_legacy(conn):
     # filings: accession becomes the key; the old (ticker, type, date) key is dropped.
     if _table_exists(conn, "filings"):
         for col, typ in [("cik", "BIGINT"), ("facts_status", "TEXT"), ("chunks_status", "TEXT"),
-                         ("n_facts", "INTEGER"), ("n_chunks", "INTEGER"), ("error", "TEXT"),
+                         ("n_facts", "INTEGER"), ("n_chunks", "INTEGER"), ("n_tables", "INTEGER"), ("error", "TEXT"),
                          ("processed_at", "TIMESTAMP")]:
             conn.execute(text(f"ALTER TABLE filings ADD COLUMN IF NOT EXISTS {col} {typ}"))
         conn.execute(text("ALTER TABLE filings DROP CONSTRAINT IF EXISTS filings_ticker_filing_type_filing_date_key"))
@@ -225,6 +244,19 @@ def _migrate_legacy(conn):
         # were meaningless (the cause of missing results for D, papered over with probes=10).
         # HNSW needs no training and supports filtered iterative scans (pgvector >= 0.8).
         conn.execute(text("DROP INDEX IF EXISTS idx_chunks_embedding"))
+        # 2026-12: table chunks, context lines and lexical search.
+        if not _column_exists(conn, "document_chunks", "kind"):
+            print("  Migrating: document_chunks.kind / context / embedding_model / tsv "
+                  "(run `rebuild-chunks` to add context lines and tables)")
+            conn.execute(text("DROP INDEX IF EXISTS idx_chunks_dedupe"))  # recreated with kind by SCHEMA
+            conn.execute(text("""
+                ALTER TABLE document_chunks
+                    ADD COLUMN kind TEXT NOT NULL DEFAULT 'text',
+                    ADD COLUMN context TEXT,
+                    ADD COLUMN embedding_model TEXT,
+                    ADD COLUMN tsv tsvector GENERATED ALWAYS AS
+                        (to_tsvector('english'::regconfig, coalesce(context, '') || ' ' || chunk_text)) STORED
+            """))
 
 
 def migrate():
@@ -245,8 +277,15 @@ def migrate():
             """), {"ticker": c.ticker, "cik": c.cik, "name": c.name, "sector": c.sector})
 
 
-def ensure_vector_index(conn, dimension):
-    """Pin the embedding column to `dimension` and make sure the HNSW index exists."""
+def refresh_lexical_stats(conn):
+    """Recompute the term and length statistics BM25 scores with (seconds for ~140k chunks)."""
+    conn.execute(text("TRUNCATE chunk_lexemes, chunk_corpus"))
+    conn.execute(text("INSERT INTO chunk_lexemes SELECT word, ndoc FROM ts_stat('SELECT tsv FROM document_chunks')"))
+    conn.execute(text("INSERT INTO chunk_corpus SELECT count(*), coalesce(avg(length(chunk_text)), 1) FROM document_chunks"))
+
+
+def ensure_vector_column(conn, dimension):
+    """Pin the embedding column to `dimension`."""
     current = conn.execute(text("""
         SELECT format_type(atttypid, atttypmod) FROM pg_attribute
         WHERE attrelid = 'document_chunks'::regclass AND attname = 'embedding'
@@ -261,6 +300,9 @@ def ensure_vector_index(conn, dimension):
                 "Changing it would discard existing embeddings; run `python -m edgar_rag embed --reset` "
                 "if that is intended.")
         conn.execute(text(f"ALTER TABLE document_chunks ALTER COLUMN embedding TYPE {wanted}"))
+
+
+def ensure_vector_index(conn):
     conn.execute(text("""
         CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw
         ON document_chunks USING hnsw (embedding vector_cosine_ops)

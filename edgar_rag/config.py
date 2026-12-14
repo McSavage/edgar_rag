@@ -68,7 +68,9 @@ PERIODIC_FORMS = ("10-K", "10-Q")
 SEC_IDENTITY = os.getenv("SEC_IDENTITY", "")
 
 # Models
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "voyage-3-lite")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "voyage-4-lite")
+EMBEDDING_DIMENSION = 512
+RERANK_MODEL = os.getenv("RERANK_MODEL", "rerank-2.5-lite")  # empty: no reranking
 EMBEDDING_BATCH_SIZE = 128  # Voyage max texts per request
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
 

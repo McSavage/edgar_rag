@@ -1,11 +1,18 @@
-"""Narrative text extraction for RAG.
+"""Narrative text and table extraction for RAG.
 
 Sectioning and chunking logic is carried over from the original edgar_parser.py.
-Chunks record the filing accession. `python -m edgar_rag rebuild-chunks` re-extracts
+Chunks record the filing accession, their kind ('text' or 'table', see tables.py) and a
+context line naming the company, form, period and section, which is embedded and indexed
+together with the text (see chunk_context). `python -m edgar_rag rebuild-chunks` re-extracts
 (and re-embeds) filings after a change here.
 """
 
 import re
+from collections import Counter
+from datetime import date
+
+from . import config, tables
+from .facts import fiscal_labels
 
 # Cap per heading-delimited section. It guards against parse noise, but a filing whose whole
 # risk-factor section sits under one heading (Meta) runs to ~300 chunks, and at the previous
@@ -113,9 +120,37 @@ def normalize_section_name(section_name):
     return raw
 
 
+_HEADING = re.compile(r'^#{1,4}\s+(.+)$')
+_BARE_DATE = re.compile(r'^[A-Z][a-z]+ \d{1,2}, ?\d{4}$')
+_CORPORATE_WORDS = {'inc', 'corp', 'corporation', 'company', 'co', 'platforms', 'com', 'and', 'subsidiaries'}
+PAGE_HEADER_REPEATS = 5
+
+
+def _is_contents_link(heading):
+    # "Table of Contents", also as "Table of Content s"
+    return re.sub(r'\s', '', heading.strip('# *_').lower()) == 'tableofcontents'
+
+
+def _is_page_header(heading):
+    """The company's own name, a bare date or '... (Continued)': what filings print on every page."""
+    text = heading.strip('# *_')
+    if _BARE_DATE.match(text) or re.search(r'\(continued\)$', text, re.I):
+        return True
+    words = re.findall(r'[a-z0-9]+', text.lower())
+    return any(words[:len(name)] == name and set(words[len(name):]) <= _CORPORATE_WORDS
+               for name in (c.name.lower().split() for c in config.COMPANIES))
+
+
 def split_into_sections(markdown_text):
     """Split markdown document into sections based on headers."""
     sections = []
+    # Page headers converted to headings ("Alphabet Inc.", 26 times in one 10-Q) would take the
+    # place of the section the page belongs to, so they are no section break ...
+    counts = Counter(m.group(1).strip() for m in map(_HEADING.match, markdown_text.split('\n')) if m)
+    # (nor is a "Table of Contents" link repeated as a heading: CoreWeave's 10-Q filed 2025-08-13
+    # lost 3/4 of its text to page-sized "Table of Contents" sections, which are not narrative).
+    page_headers = {h for h, n in counts.items() if n >= PAGE_HEADER_REPEATS and _is_page_header(h)}
+    page_headers |= {h for h in counts if _is_contents_link(h)}
     current_section = {'name': 'HEADER', 'content': []}
 
     def is_noisy_header(header_text):
@@ -128,19 +163,17 @@ def split_into_sections(markdown_text):
             return True
         if sum(ch.isalpha() for ch in candidate) < 3:
             return True
-        # Some filings repeat a "Table of Contents" link as a heading on every page. Treated as
-        # a section break it cut the body into page-sized "Table of Contents" sections, which
-        # are then discarded as non-narrative (CoreWeave's 10-Q filed 2025-08-13 lost 3/4 of its text).
-        if candidate.strip('# *_').lower() == 'table of contents':
-            return True
         return False
 
     for line in markdown_text.split('\n'):
-        header_match = re.match(r'^#{1,4}\s+(.+)$', line)
+        header_match = _HEADING.match(line)
         if header_match:
             header_text = header_match.group(1).strip()
 
-            if is_noisy_header(header_text):
+            # ... unless that section is one that is dropped (a financial statement): the notes
+            # that follow on the next page must not be dropped with it.
+            page_header = header_text in page_headers
+            if (page_header and is_narrative_section(current_section['name'])) or is_noisy_header(header_text):
                 current_section['content'].append(line)
                 continue
 
@@ -150,7 +183,8 @@ def split_into_sections(markdown_text):
                     'content': '\n'.join(current_section['content'])
                 })
 
-            current_section = {'name': header_text, 'content': [line]}
+            name = 'Notes' if page_header and _is_contents_link(header_text) else header_text
+            current_section = {'name': name, 'content': [line]}
         else:
             current_section['content'].append(line)
 
@@ -356,8 +390,35 @@ def _clean_item_text(body):
     return "\n\n".join(keep)
 
 
-def extract_narrative_chunks(filing, ticker):
-    """Extract narrative text chunks from the filing's markdown. Returns (chunks, status)."""
+_FORM_NAMES = {"10-K": "annual report (10-K)", "10-Q": "quarterly report (10-Q)", "424B4": "IPO prospectus (424B4)"}
+
+
+_UNNAMED = {"header", "unknown", "full text"}  # placeholders for text outside any named section
+
+
+def chunk_context(ticker, filing_type, filing_date, period_end, fye_month, section):
+    """One line saying where a chunk comes from.
+
+    A passage like "capital expenditures increased 65%" names neither the company nor the
+    period, so on its own it embeds close to every other company's. Everything here is known
+    metadata, so no model is needed to write it:
+
+        NVIDIA (NVDA) quarterly report (10-Q), Q3 fiscal 2027, quarter ended October 25, 2026 | Liquidity
+    """
+    spec = config.COMPANIES_BY_TICKER.get(ticker)
+    name = f"{spec.name} ({ticker})" if spec else ticker
+    form = _FORM_NAMES.get(filing_type, filing_type)
+    if period_end and filing_type in config.PERIODIC_FORMS:
+        year, quarter = fiscal_labels(period_end, fye_month or 12)
+        span = f"{period_end:%B} {period_end.day}, {period_end.year}"
+        period = f"fiscal {year}, year ended {span}" if filing_type == "10-K" else f"Q{quarter} fiscal {year}, quarter ended {span}"
+    else:
+        period = f"filed {filing_date:%B} {filing_date.day}, {filing_date.year}"
+    return f"{name} {form}, {period}" + (f" | {section[:120]}" if section and section.lower() not in _UNNAMED else "")
+
+
+def extract_narrative_chunks(filing, ticker, fye_month=12):
+    """Extract text and table chunks from the filing's markdown. Returns (chunks, status)."""
     filing_date, filing_type, accession = filing.filing_date, filing.form, filing.accession_number
     try:
         markdown = filing.markdown()
@@ -371,23 +432,59 @@ def extract_narrative_chunks(filing, ticker):
     # The fallback also runs when the headings only caught a sliver of the text (Dominion's
     # 2023-24 10-Qs have headings for the short Items but none for MD&A: 5K of 218K characters),
     # and whichever split recovers more text wins.
-    pieces = _chunk_sections(split_into_sections(markdown), MAX_CHUNKS_PER_SECTION, split_paragraphs=False)
+    headed = table_sections = split_into_sections(markdown)
+    pieces = _chunk_sections(headed, MAX_CHUNKS_PER_SECTION, split_paragraphs=False)
     body_chars = sum(len(line) for line in markdown.split('\n') if '|' not in line)
     if _chars(pieces) < MIN_HEADED_COVERAGE * body_chars:
-        sections = toc_sections(markdown) or (item_sections(filing) if filing_type in ("10-K", "10-Q") else [])
+        from_toc = toc_sections(markdown)
+        sections = from_toc or (item_sections(filing) if filing_type in ("10-K", "10-Q") else [])
         recovered = _chunk_sections(sections, TOC_MAX_CHUNKS_PER_SECTION, split_paragraphs=True)
         if _chars(recovered) > _chars(pieces):
             pieces = recovered
+            # The Item parser returns tables flattened to text, so they still come from the markdown.
+            table_sections = from_toc or headed
+        if not pieces:
+            # No parser found any section (AEP's Q1 2020 10-Q: no headings, no usable TOC). An
+            # unnamed section is still searchable; an empty filing is not.
+            pieces = _chunk_sections([{'name': 'Full text', 'content': markdown}], TOC_MAX_CHUNKS_PER_SECTION,
+                                     split_paragraphs=True)
 
+    period_end = getattr(filing, "period_of_report", None) if filing_type in config.PERIODIC_FORMS else None
+    period_end = date.fromisoformat(str(period_end)[:10]) if period_end else None
+    filed = date.fromisoformat(str(filing_date)[:10])
     return [{
         'accession': accession,
         'ticker': ticker,
         'filing_date': filing_date,
         'filing_type': filing_type,
+        'kind': kind,
         'section': section_name,
         'chunk_index': i,
+        'context': chunk_context(ticker, filing_type, filed, period_end, fye_month, section_name),
         'chunk_text': chunk,
-    } for section_name, i, chunk in pieces], "ok"
+    } for kind, found in (('text', pieces), ('table', table_pieces(table_sections)))
+      for section_name, i, chunk in found], "ok"
+
+
+def table_pieces(sections):
+    """[(section_name, chunk_index, chunk_text)] for the tables of every section.
+
+    Unlike text, tables are also taken from the financial statements and their notes: that is
+    where most of them are.
+    """
+    out, next_index, seen = [], {}, set()
+    for section in sections:
+        if not tables.has_tables(section['name']):
+            continue
+        name = normalize_section_name(section['name'])
+        for chunk in tables.section_tables(section['content']):
+            if chunk in seen:
+                continue
+            seen.add(chunk)
+            i = next_index.get(name, 0)
+            next_index[name] = i + 1
+            out.append((name, i, chunk))
+    return out
 
 
 def _chars(pieces):
@@ -441,4 +538,5 @@ def _chunk_sections(sections, max_chunks, split_paragraphs):
     return out
 
 
-CHUNK_COLUMNS = ["accession", "ticker", "filing_date", "filing_type", "section", "chunk_index", "chunk_text"]
+CHUNK_COLUMNS = ["accession", "ticker", "filing_date", "filing_type", "kind", "section", "chunk_index", "context",
+                 "chunk_text"]

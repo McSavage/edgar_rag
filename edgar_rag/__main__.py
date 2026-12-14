@@ -7,7 +7,7 @@
     python -m edgar_rag embed [--reset]
     python -m edgar_rag status
     python -m edgar_rag check
-    python -m edgar_rag eval [--level data|retrieval|answer] [--ids ...]
+    python -m edgar_rag eval [--level data|retrieval|answer|search] [--ids ...]
     python -m edgar_rag migrate
     python -m edgar_rag ask "How much did Amazon spend on capex each quarter of 2025?"
 """
@@ -45,8 +45,9 @@ def main():
     sub.add_parser("status", help="per-company coverage")
     sub.add_parser("check", help="data-quality checks (exit code 1 if any fail)")
     p = sub.add_parser("eval", help="score the golden questions in evals/golden.json")
-    p.add_argument("--level", choices=["data", "retrieval", "answer"], default="data",
-                   help="data: stored values only (no API calls); retrieval: + router and search; answer: + synthesis")
+    p.add_argument("--level", choices=["data", "retrieval", "answer", "search"], default="data",
+                   help="data: stored values only (no API calls); retrieval: + router and search; answer: + synthesis; "
+                        "search: recall of the text and table search on evals/retrieval.json")
     p.add_argument("--ids", nargs="+")
     sub.add_parser("migrate", help="create/upgrade the database schema")
 

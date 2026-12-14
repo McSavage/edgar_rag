@@ -102,7 +102,7 @@
   },
   {
     "id": "coreweave-power",
-    "question": "How many megawatts of contracted power has CoreWeave not yet taken delivery of, and what was its revenue last quarter?",
+    "question": "How many megawatts of contracted power had CoreWeave not yet taken delivery of as of June 30, 2026, and what was its revenue in that quarter?",
     "route": {"tickers": ["CRWV"], "metrics": ["revenue"]},
     "facts": [
       {"ticker": "CRWV", "label": "Undelivered contracted power%", "fiscal_period": "instant", "period_end": "2026-06-30", "value": 748},
@@ -131,5 +131,60 @@
     "note": "Dominion's 2023-24 10-Qs had almost no narrative (6-10 chunks) until the coverage-based fallback.",
     "route": {"tickers": ["D"]},
     "narrative": {"tickers": ["D"], "phrases": ["data center"]}
+  },
+  {
+    "id": "nvidia-data-center-revenue",
+    "question": "What was NVIDIA's Data Center revenue in the quarter ended July 2025, and in the same quarter a year earlier?",
+    "note": "Tagged on the product/service axis, not as a segment; not extracted before 2026-12.",
+    "route": {"tickers": ["NVDA"]},
+    "facts": [
+      {"ticker": "NVDA", "label": "Revenue by product: Data Center", "fiscal_period": "Q", "period_end": "2025-07-27", "value": 41096},
+      {"ticker": "NVDA", "label": "Revenue by product: Data Center", "fiscal_period": "Q", "period_end": "2024-07-28", "value": 26272}
+    ],
+    "answer": [["41,096", "41.1"], ["26,272", "26.3"]]
+  },
+  {
+    "id": "oracle-cloud-infrastructure-revenue",
+    "question": "How fast did Oracle's cloud infrastructure revenue grow in the quarter ended August 2026 compared with a year earlier?",
+    "route": {"tickers": ["ORCL"]},
+    "facts": [
+      {"ticker": "ORCL", "label": "Revenue by product: Cloud Infrastructure", "fiscal_period": "Q", "period_end": "2026-08-31", "value": 7388},
+      {"ticker": "ORCL", "label": "Revenue by product: Cloud Infrastructure", "fiscal_period": "Q", "period_end": "2025-08-31", "value": 3347}
+    ],
+    "answer": [["7,388", "7.4"], ["3,347", "3.3"]]
+  },
+  {
+    "id": "dominion-high-load-revenue",
+    "question": "How much electric revenue did Dominion Energy earn from high load customers in the third quarter of 2026, versus the third quarter of 2025?",
+    "note": "High load is Dominion's customer class for data centers.",
+    "route": {"tickers": ["D"]},
+    "facts": [
+      {"ticker": "D", "label": "Revenue by product: Regulated Electric Sales - High Load", "fiscal_period": "Q", "period_end": "2026-09-30", "value": 706},
+      {"ticker": "D", "label": "Revenue by product: Regulated Electric Sales - High Load", "fiscal_period": "Q", "period_end": "2025-09-30", "value": 503}
+    ],
+    "answer": [["706"], ["503"]]
+  },
+  {
+    "id": "anthropic-contractual-obligations",
+    "question": "What are Anthropic's total contractual obligations as of September 30, 2026, and how much of that is due in 2027?",
+    "note": "Only in a prospectus table: Anthropic has no XBRL facts, and tables were dropped before 2026-12.",
+    "route": {"tickers": ["ANT"]},
+    "narrative": {"tickers": ["ANT"], "phrases": ["319,993"]},
+    "answer": [["319,993", "320.0", "320 billion"], ["29,165", "29.2"]]
+  },
+  {
+    "id": "aep-commercial-kwh",
+    "question": "How many kWh did AEP's Transmission and Distribution Utilities segment sell to commercial customers in the third quarter of 2026 compared with the third quarter of 2025?",
+    "note": "An operating statistic that is in no XBRL fact, only in an MD&A table.",
+    "route": {"tickers": ["AEP"]},
+    "narrative": {"tickers": ["AEP"], "phrases": ["14,885"]},
+    "answer": [["14,885", "14.9"], ["12,610", "12.6"]]
+  },
+  {
+    "id": "meta-data-center-ventures",
+    "question": "What is Meta's maximum exposure to loss from its unconsolidated data center ventures as of September 30, 2026?",
+    "route": {"tickers": ["META"]},
+    "narrative": {"tickers": ["META"], "phrases": ["68,404"]},
+    "answer": [["68,404", "68.4"]]
   }
 ]

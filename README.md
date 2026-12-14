@@ -6,23 +6,24 @@ A hybrid Retrieval-Augmented Generation (RAG) system for analyzing SEC filings u
 
 This is a work in progress. The original intent of this project was to support my interest in calculating LCOC - Levelised Cost Of Compute - $/PFLOP-hours for a datacenter. I wasn't optimistic that SEC filings would provide a lot of useful information for that. RAG usefulness is improving. You can see the quality of the results in the `edgar_rag_use_cases` notebook. I expect to iterate on this a few more times. I thought the exercise of building the data pipeline and infrastructure would be useful in itself.
 
-This system provides a natural language interface to analyze SEC filings (10-K and 10-Q reports) for the hyperscalers, an AI cloud provider, an AI lab, the leading AI chip supplier, a launch/satellite company, independent power producers and regulated utilities. It intelligently routes queries to either structured financial databases or vector-based semantic search depending on the question type, then synthesizes coherent answers using Claude.
+This system provides a natural language interface to analyze SEC filings (10-K and 10-Q reports) for the hyperscalers, an AI cloud provider, an AI lab, the leading AI chip supplier, a launch/satellite company, independent power producers and regulated utilities. It intelligently routes queries to either structured financial databases or a hybrid search over filing text and tables depending on the question type, then synthesizes coherent answers using Claude.
 
 **Current Data Coverage:**
 
 - **Companies:** Amazon (AMZN), Alphabet (GOOGL), Meta (META), Microsoft (MSFT), Oracle (ORCL), CoreWeave (CRWV), Anthropic (ANT), NVIDIA (NVDA), SpaceX (SPCX); power producers Constellation Energy (CEG), Vistra (VST), Talen Energy (TLN); regulated utilities Dominion Energy (D), American Electric Power (AEP), Exelon (EXC)
 - **Time Period:** January 2020 - Present (CEG from its February 2022 spin-off from Exelon, TLN from its 2024 relisting, CRWV from its March 2025 IPO, SPCX from its June 2026 IPO, ANT from its November 2026 IPO)
-- **Filings:** 319 filings (10-K annual reports, 10-Q quarterly reports, and the 424B4 IPO prospectuses of SpaceX and Anthropic) through December 2026. Anthropic has no periodic report yet, so it has narrative but no XBRL facts
+- **Filings:** 320 filings (10-K annual reports, 10-Q quarterly reports, and the 424B4 IPO prospectuses of SpaceX and Anthropic) through December 2026. Anthropic has no periodic report yet, so it has text and tables but no XBRL facts
 
 ## ✨ Key Features
 
 ### 1. **Structured Financial Data (XBRL)**
 
-- 93,891 reported financial facts (plus 9,971 derived quarterly values) from balance sheets, income statements, cash flow statements, segment disclosures and lease, backlog, property and commitment notes
+- 101,766 reported financial facts (plus 10,601 derived quarterly values) from balance sheets, income statements, cash flow statements, segment and product disclosures and lease, backlog, property and commitment notes
 - Every value carries its exact XBRL period (start and end date), classified as a fiscal quarter, fiscal year, year-to-date or balance-sheet date, with fiscal-year/quarter labels that respect non-calendar fiscal years (MSFT: June, ORCL: May, NVDA: late January on a 52/53-week calendar)
 - Quarters a filing doesn't report on its own (Q4, and cash-flow quarters, since 10-Qs only report cash flows year-to-date) are derived from year-to-date differences and flagged `is_derived`
 - One series per line item even where a company changed the XBRL tag between filings (Meta's `fb_` → `meta_`, Dominion's capex tag), and distinct items that share a label are told apart ("Services (expense)" vs "Services (sales revenue net)", "(basic)" vs "(diluted)")
 - **Business segments:** revenue, operating income, capex, D&A and assets per segment, e.g. AWS capex by quarter, or capex for Dominion Energy Virginia (the Data Center Alley utility)
+- **Revenue by product, service or customer class:** NVIDIA Data Center (and its Hyperscale / AI Clouds split), Azure, Oracle Cloud Infrastructure, Dominion's high-load (data center) customers and others, under labels of the form "Revenue by product: <name>"
 - **Leases:** future payments on leases signed but not yet commenced (the forward data-center pipeline: Microsoft $364.6B, Oracle $288B, Meta $355.7B as of their latest 10-Qs), right-of-use assets obtained for new leases (leased capacity that the cash capex line misses), and CoreWeave's undelivered contracted power in MW
 - **Backlog:** remaining performance obligations (contracted revenue not yet recognized), with Google Cloud's share as a segment value
 - **Property by class:** gross property and equipment by asset class — servers and network equipment, buildings, construction in progress / assets not yet in service — under labels of the form "Property and equipment, gross: <class>"
@@ -31,17 +32,30 @@ This system provides a natural language interface to analyze SEC filings (10-K a
 - SQL-queryable database for precise numerical queries with date ranges and filtering
 - Best for: Revenue, expenses, equity, assets, and specific financial metrics
 
-### 2. **Narrative Content Vector Search**
+### 2. **Hybrid Search over Filing Text and Tables**
 
-- 101,494 text chunks from risk factors, MD&A sections, and business descriptions
-- Vector embeddings via Voyage AI for semantic similarity search
-- PostgreSQL with pgvector (HNSW index with filtered iterative scans) for efficient retrieval
-- Best for: Risks, strategies, qualitative discussions, and business context
+- 106,603 text chunks (risk factors, MD&A, business descriptions, notes) and 35,591 table chunks. Tables hold figures that are in no XBRL fact the pipeline extracts: Anthropic's contractual obligations, AEP's kWh sales by customer class, Meta's exposure to its data center ventures
+- Every chunk carries a context line built from metadata ("NVIDIA (NVDA) quarterly report (10-Q), Q3 fiscal 2027, quarter ended October 25, 2026 | Liquidity"), which is embedded and indexed with it
+- Voyage AI embeddings in pgvector (HNSW) and BM25 in plain SQL, merged by reciprocal rank fusion, then reranked by a Voyage cross-encoder
+- Best for: Risks, strategies, qualitative discussions, operating statistics, and figures found only in tables
+
+What each step is worth, as the share of 364 test queries (182 passages, each asked as a question and as keywords) whose source passage is in the top 10 for the right company:
+
+| Search | All | Text passages | Tables |
+|---|---|---|---|
+| Before: `voyage-3-lite` on bare text, no tables | 42% | 77% | 2% |
+| + table chunks | 60% | 75% | 44% |
+| + context line | 77% | 86% | 66% |
+| + `voyage-4-lite` | 86% | 93% | 78% |
+| + BM25, fused | 86% | 94% | 78% |
+| + `rerank-2.5-lite` (as deployed) | 93% | 96% | 91% |
+
+The last row is the deployed search (`eval --level search`); the others were measured offline while choosing it. BM25 adds nothing measurable on these queries once the other steps are in place. It is kept for exact names and codes: "765-kV" found 3 matching passages in its top 10, and vector search none.
 
 ### 3. **Intelligent Query Router**
 
 - Claude classifies each query as quantitative, qualitative, or hybrid, and extracts companies, canonical metrics, line-item keywords, quarterly vs. annual granularity and a date window (as structured output). What it is told about the data (metrics, segments, note disclosures per company) is read from the database on each run
-- Narrative search returns one row per distinct passage (risk-factor language repeated across filings is collapsed, with the span of filings it appears in), respects the question's date window and ranks newer filings first among similar matches
+- Text search returns one row per distinct passage (risk-factor language repeated across filings is collapsed, with the span of filings it appears in), respects the question's date window and ranks newer filings first among similar matches
 - Automatically retrieves from appropriate data sources, balanced per company
 - Synthesizes answers combining numbers with narrative context
 
@@ -62,9 +76,9 @@ This system provides a natural language interface to analyze SEC filings (10-K a
     │         │
     ▼         ▼
 ┌────────┐  ┌────────────┐
-│  SQL   │  │  Vector    │
+│  SQL   │  │  Hybrid    │
 │ Query  │  │  Search    │
-│ (XBRL) │  │ (pgvector) │
+│ (XBRL) │  │text+tables │
 └───┬────┘  └─────┬──────┘
     │             │
     └──────┬──────┘
@@ -86,14 +100,16 @@ edgar_rag/
 │   ├── sec.py                 # EDGAR access via edgartools
 │   ├── facts.py               # XBRL fact extraction, period classification, derived quarters
 │   ├── metrics.py             # canonical metrics (capex, revenue, ...) → each company's concepts
-│   ├── narrative.py           # section splitting + chunking for RAG
-│   ├── embeddings.py          # Voyage AI embeddings
+│   ├── narrative.py           # section splitting, chunking, context lines
+│   ├── tables.py              # filing tables as compact text chunks
+│   ├── embeddings.py          # Voyage AI embeddings and reranking
 │   ├── ingest.py              # incremental pipeline (update / rebuild-facts / status)
 │   ├── query.py               # router, retrieval, synthesis, ask()
 │   ├── checks.py              # data-quality checks (python -m edgar_rag check)
 │   ├── evals.py               # golden-question scoring (python -m edgar_rag eval)
 │   └── __main__.py            # CLI: python -m edgar_rag ...
 ├── evals/golden.json          # golden questions with known answers
+├── evals/retrieval.json       # passages the text and table search should find
 ├── tests/                     # unit tests (pytest; no network or database)
 ├── edgar_rag_use_cases.ipynb  # worked analyses: capex, lease pipeline, backlog, depreciation, ...
 └── requirements.txt
@@ -107,7 +123,7 @@ edgar_rag/
 - PostgreSQL 15+ with the pgvector extension (0.8+)
 - API Keys:
   - Anthropic API key (for Claude)
-  - Voyage AI API key (for embeddings)
+  - Voyage AI API key (for embeddings and reranking)
 
 ### Installation
 
@@ -158,12 +174,13 @@ edgar_rag/
 
    # Optional overrides
    # CLAUDE_MODEL=claude-sonnet-5-5
-   # EMBEDDING_MODEL=voyage-3-lite
+   # EMBEDDING_MODEL=voyage-4-lite
+   # RERANK_MODEL=rerank-2.5-lite
    ```
 
 ### Data Pipeline
 
-One command creates the schema, finds filings that aren't in the database yet, extracts XBRL facts and narrative chunks, and embeds the new chunks:
+One command creates the schema, finds filings that aren't in the database yet, extracts XBRL facts, text and tables, and embeds the new chunks:
 
 ```bash
 python -m edgar_rag update                 # everything new, all companies
@@ -177,10 +194,10 @@ The pipeline is incremental by accession number, so a refresh after a few months
 ```bash
 python -m edgar_rag rebuild-facts   # re-extract XBRL facts for ingested filings (after changing facts.py)
 python -m edgar_rag rebuild-series  # recompute series mappings and derived quarters from stored facts (no downloads)
-python -m edgar_rag rebuild-chunks  # re-extract and re-embed narrative (after changing narrative.py); --flagged = only filings `check` reports
-python -m edgar_rag embed           # embed any chunks still missing embeddings
+python -m edgar_rag rebuild-chunks  # re-extract and re-embed text and tables (after changing narrative.py or tables.py); --flagged = only filings `check` reports
+python -m edgar_rag embed           # embed chunks with no embedding by the configured model
 python -m edgar_rag check           # data-quality checks: quarters sum to the year, thin filings, cut-off sections, missing embeddings
-python -m edgar_rag eval            # golden questions: --level data (free) | retrieval | answer
+python -m edgar_rag eval            # golden questions: --level data (free) | retrieval | answer; --level search = search recall
 python -m edgar_rag ask "What was Microsoft's revenue in fiscal Q2 2025?"
 ```
 
@@ -246,10 +263,11 @@ Set in `.env` (defaults in `edgar_rag/config.py`):
 
 ```env
 CLAUDE_MODEL=claude-sonnet-5-5   # query routing + answer synthesis
-EMBEDDING_MODEL=voyage-3-lite    # 512 dimensions; voyage-3 = 1024 dimensions
+EMBEDDING_MODEL=voyage-4-lite    # text and table chunks and queries, 512 dimensions
+RERANK_MODEL=rerank-2.5-lite     # empty to skip reranking
 ```
 
-Changing the embedding model changes the vector dimension; run `python -m edgar_rag embed --reset` to re-embed everything.
+After changing the embedding model, run `python -m edgar_rag embed`: each chunk records the model that embedded it, and those of another model are redone. A different vector size (`EMBEDDING_DIMENSION` in `config.py`) needs `embed --reset`.
 
 ### Companies and Date Range
 
@@ -268,7 +286,7 @@ Companies are looked up by CIK, not ticker. Tickers get reused: `Company("SPCX")
 
 Structured financial data from XBRL, one row per filing × concept × period × unit:
 
-- `statement_type`: `balance_sheet`, `income_statement`, `cashflow`, `segment`, `leases`, `backlog`, `ppe` or `commitments`
+- `statement_type`: `balance_sheet`, `income_statement`, `cashflow`, `segment`, `leases`, `backlog`, `ppe`, `commitments` or `product_revenue`
 - `concept`, `label` (the company's own line-item label), `value`, `unit` (`USD_millions`, `USD_per_share`, `shares`, `pure`, `MW`)
 - `segment`: business segment name (e.g. `AWS`); NULL for company totals
 - `period_start` / `period_end` / `duration_days`, `fiscal_period` (`Q`, `6M`, `9M`, `FY`, `TTM`, `instant`), `fiscal_year`, `fiscal_quarter`
@@ -297,12 +315,14 @@ Segment and lease facts use uniform labels across companies ("Segment capital ex
 
 ### `document_chunks`
 
-Narrative content for vector search:
+Filing text and tables for search, linked to `filings` by accession:
 
-- Text chunks from SEC filings, linked to `filings` by accession
-- Normalized section names (risk factors, MD&A, business, notes)
-- Sections are found from markdown headings; where those capture less than a fifth of the text, a prospectus-style table of contents or the 10-K/10-Q Item parser is used instead
-- Vector embeddings (512 or 1024 dimensions), HNSW index
+- `kind`: `text` or `table`. Filter on it when counting passages
+- `section`: normalized section name (risk factors, MD&A, business, notes). Sections are found from markdown headings; where those capture less than a fifth of the text, a prospectus-style table of contents or the 10-K/10-Q Item parser is used instead. Page headers converted to headings ("Alphabet Inc." on every page) are ignored
+- `context`: company, form, fiscal period and section in one line; `embedding` and `tsv` cover it together with `chunk_text`
+- `embedding` (512 dimensions, HNSW index) and `embedding_model`
+- `tsv`: full-text index. `chunk_lexemes` and `chunk_corpus` hold the term statistics for BM25, refreshed after each ingest
+- A table is one chunk, or several with the header rows repeated. Cells keep the filing's own row and column order rather than being rewritten as "row / column = value", because spanning headers do not always survive the conversion and a value attached to the wrong period would look authoritative. Tables are evidence for answers; they never feed `financial_facts`
 
 ### `filings`
 
@@ -314,8 +334,8 @@ Reference table for company information (CIK, sector, fiscal year end), populate
 
 ## 🎓 Technical Details
 
-- **Embeddings:** Voyage AI (voyage-3-lite with 512 dimensions)
-- **Vector Search:** PostgreSQL + pgvector (HNSW)
+- **Embeddings:** Voyage AI (voyage-4-lite with 512 dimensions); reranking with rerank-2.5-lite
+- **Search:** PostgreSQL + pgvector (HNSW) and BM25 in SQL. No BM25 extension: they need superuser rights, and pg_textsearch needs PostgreSQL 17+
 - **LLM:** Claude Sonnet 5.5 (Anthropic) for query routing (structured outputs) and response generation
 - **Financial Data:** XBRL parsing via edgartools library
 - **Database:** PostgreSQL 15+
@@ -327,9 +347,10 @@ Reference table for company information (CIK, sector, fiscal year end), populate
 - The system automatically routes queries based on intent classification
 - Financial facts keep the company's own line-item labels; the same concept can be labelled differently across companies (e.g. capex is "Purchases of property and equipment" at Amazon, "Plant construction and other property additions" at Dominion)
 - Segment capex exists only where a company tags it: Amazon, Alphabet, Dominion, SpaceX, AEP (its four segments, from 2023), Exelon (each utility) and Talen (PJM / other). Microsoft, Meta, Oracle, NVIDIA, Constellation and Vistra report other segment figures only; CoreWeave reports a single segment
-- Revenue by product or market (e.g. NVIDIA's Data Center platform, split into Hyperscale and AI Clouds) is not extracted; NVIDIA's segments are Compute & Networking and Graphics
-- Anthropic has only its IPO prospectus so far: narrative, no XBRL facts. Prospectus tables (e.g. contractual obligations) are dropped like all tables, and the financial statements section is skipped
-- AEP's first two 2020 filings convert without headings: the Q1 2020 10-Q has no narrative, the 2020 10-K only Business and Risk Factors
+- "Revenue by product" follows each company's own breakdown, which changes over time and can nest (NVIDIA's Hyperscale is part of Data Center), so items need not sum to revenue. Products split over several segments with no company total (some at Vistra and AEP) are left out
+- Anthropic has only its IPO prospectus so far: text and tables, no XBRL facts
+- AEP's 10-K for 2019 is short as filed: its MD&A and financial statements are in an exhibit, which is not ingested. Its Q1 2020 10-Q has no usable headings, so its text is one unnamed section
+- In some filings the reported first three quarters do not add up to the reported nine months (rounding, or entries booked year-to-date only). `check` lists these separately; the derived fourth quarter is the full year minus the nine months
 - "Leases not yet commenced" is every company's own tagging, found by a fixed precedence of rules in `facts.py` (dedicated concepts, then lease-labelled purchase obligations). Values are total undiscounted payments over terms of up to 20 years, not annual spending, and some arrangements are conditional. Google's 10-Qs before 2025 and some Oracle 10-Qs don't tag the figure
 
 ## 🤝 Contributing
@@ -346,4 +367,4 @@ Daniel Savage (<dan.mcsavage@gmail.com>)
 
 ---
 
-**Last Updated:** November 2026
+**Last Updated:** December 2026

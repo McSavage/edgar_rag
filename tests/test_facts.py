@@ -4,8 +4,8 @@ from datetime import date
 
 import pandas as pd
 
-from edgar_rag.facts import (build_series, classify_period, derive_quarters, fiscal_labels, leases_not_commenced,
-                             norm_label, normalize_unit, segment_name)
+from edgar_rag.facts import (_add_product_revenue, build_series, classify_period, derive_quarters, fiscal_labels,
+                             leases_not_commenced, norm_label, normalize_unit, product_name, segment_name)
 from edgar_rag.narrative import split_into_sections, split_long_paragraphs, toc_sections
 
 
@@ -256,13 +256,13 @@ def test_collapse_repeats_keeps_one_row_per_passage():
     from edgar_rag.query import collapse_repeats
     boiler = "The availability, reliability, and cost of electrical power are critical to our datacenters. " * 5
     df = pd.DataFrame([
-        {"ticker": "MSFT", "filing_date": date(2025, 7, 30), "chunk_text": boiler, "similarity": 0.58},
-        {"ticker": "MSFT", "filing_date": date(2026, 7, 29), "chunk_text": boiler.replace("  ", " ") + "\n", "similarity": 0.57},
-        {"ticker": "MSFT", "filing_date": date(2026, 10, 28), "chunk_text": "We signed new power agreements this quarter.", "similarity": 0.50},
+        {"ticker": "MSFT", "filing_date": date(2025, 7, 30), "chunk_text": boiler, "relevance": 0.58},
+        {"ticker": "MSFT", "filing_date": date(2026, 7, 29), "chunk_text": boiler.replace("  ", " ") + "\n", "relevance": 0.57},
+        {"ticker": "MSFT", "filing_date": date(2026, 10, 28), "chunk_text": "We signed new power agreements this quarter.", "relevance": 0.50},
     ])
     latest = collapse_repeats(df).set_index("filing_date")
     assert len(latest) == 2
-    assert latest.loc[date(2026, 7, 29), "repeats"] == 1 and latest.loc[date(2026, 7, 29), "similarity"] == 0.58
+    assert latest.loc[date(2026, 7, 29), "repeats"] == 1 and latest.loc[date(2026, 7, 29), "relevance"] == 0.58
     assert latest.loc[date(2026, 7, 29), "first_filed"] == date(2025, 7, 30)
     assert date(2025, 7, 30) in set(collapse_repeats(df, keep="earliest")["filing_date"])
 
@@ -272,3 +272,58 @@ def test_repeated_table_of_contents_heading_does_not_split_sections():
     sections = split_into_sections(md)
     assert [s["name"] for s in sections] == ["Risk Factors", "Legal Proceedings"]
     assert "Second page of risks." in sections[0]["content"]
+
+
+def test_page_headers_do_not_replace_the_section():
+    page = "## Alphabet Inc.\nMore on the same risk.\n"
+    md = "## Risk Factors\nFirst page of risks.\n" + page * 5 + "## Google Cloud\nRevenues grew.\n"
+    assert [s["name"] for s in split_into_sections(md)] == ["Risk Factors", "Google Cloud"]
+    # after a dropped section the page header does start a new one, so the notes survive
+    md = "## Consolidated Statements of Cash Flows\nTable.\n" + page * 5
+    assert [s["name"] for s in split_into_sections(md)] == ["Consolidated Statements of Cash Flows", "Alphabet Inc."]
+
+
+def test_product_name():
+    assert product_name("Product and Service: Data Center") == "Data Center"
+    assert product_name("Product and Service: AI Clouds, Industrial, & Enterprise") == "AI Clouds, Industrial, & Enterprise"
+    assert product_name("Product and Service: YouTube ads, Segments: Google Services") == "YouTube ads"
+    assert product_name("Product and Service: Unrealized gain (loss) (Note 2)") == "Unrealized gain (loss)"
+    assert product_name("Product and Service: Regulated Electric Sales, Contract with Customer, Sales Channel: "
+                        "High Load") == "Regulated Electric Sales - High Load"
+    assert product_name("Geographical: United States") is None
+
+
+class _Collect:
+    """Stands in for facts._Rows: records (concept, value), dropping repeats like the real one."""
+
+    def __init__(self):
+        self.rows = {}
+
+    def add(self, f, statement_type, concept, label, standard_concept=None, **_):
+        self.rows.setdefault((concept, f["period_end"]), f["numeric_value"])
+
+
+def test_product_revenue_takes_company_totals_only():
+    product, segment, consolidation = ("dim_srt_ProductOrServiceAxis", "dim_us-gaap_StatementBusinessSegmentsAxis",
+                                       "dim_srt_ConsolidationItemsAxis")
+
+    def fact(value, label, **dims):
+        return {"concept": "us-gaap:Revenues", "numeric_value": value, "period_end": "2026-09-30",
+                "full_dimension_label": label, product: None, segment: None, consolidation: None, **dims}
+
+    df = pd.DataFrame([
+        fact(100, "Product and Service: Data Center", **{product: "x:DataCenterMember"}),
+        # sold by one segment: the company figure
+        fact(50, "Product and Service: YouTube ads, Segments: Google Services",
+             **{product: "x:YouTubeMember", segment: "x:ServicesMember"}),
+        # split over two segments with no total: skipped, not half-counted
+        fact(7, "Product and Service: Retail, Segments: East", **{product: "x:RetailMember", segment: "x:EastMember"}),
+        fact(9, "Product and Service: Retail, Segments: Texas", **{product: "x:RetailMember", segment: "x:TexasMember"}),
+        # an elimination is not revenue of the product
+        fact(-3, "Consolidation Items: Eliminations, Product and Service: Data Center",
+             **{product: "x:DataCenterMember", consolidation: "us-gaap:IntersegmentEliminationMember"}),
+    ])
+    rows = _Collect()
+    _add_product_revenue(rows, df)
+    assert rows.rows == {("edgar_rag_ProductRevenue_DataCenter", "2026-09-30"): 100,
+                         ("edgar_rag_ProductRevenue_YouTube", "2026-09-30"): 50}
