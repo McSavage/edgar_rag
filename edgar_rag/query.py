@@ -266,6 +266,8 @@ Fields:
   or year like "Q2 2025" is ambiguous: make the window cover both the fiscal and the calendar reading
   (Microsoft fiscal Q2 2025 is Oct-Dec 2024; calendar Q2 2025 is Apr-Jun 2025). The window also limits
   which filings' text is searched.
+  The newest reported period is already months old, so for a change over "the last N years" or "the last N
+  months" set date_start eight months earlier than today minus N, to include the balance at the start of the span.
 - narrative_search_query: a concise query for searching filing text and tables by meaning and by exact terms:
   name the company, the subject in the filings' own vocabulary, any specific names or codes from the question,
   and the period if the question has one. "" if purely quantitative."""
